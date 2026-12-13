@@ -1,0 +1,893 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>目標進捗ノート</title>
+<meta name="claude:search" content="目標ごとにアクションプラン(AP)とマイルストーンを横線カレンダー(1週間区切りのガントチャート)に並べ、期限、進捗、次にやることを一画面で確認する個人用のタスク管理アプリ。記録にはメモと次にやることを残せて、履歴も同じ画面で見られる。データはブラウザ内に保存される。ガントチャート、工程表、進捗ノートに近い。">
+<style>
+/* 設計: 工程表(ガント)が主役。左に「名前・進捗・期限・次にやること」、右に1週間区切りの横線。游ゴシックで余白を広めに取る */
+:root{
+  --bg:#EDF0EE; --surface:#FFFFFF; --ink:#15231F; --muted:#56655F; --line:#D3DBD8; --grid:#E4E9E7;
+  --accent:#0E6B57; --accent-ink:#FFFFFF; --accent-soft:#DDEEE8;
+  --warn:#9A5B07; --warn-soft:#F6E8CF; --bad:#B0352A; --bad-soft:#F6DDD9;
+  --sl:38%; --tl:88%; --nl:45%; --on:#FFFFFF;
+  --display:"Yu Gothic","游ゴシック体","YuGothic","游ゴシック","Hiragino Kaku Gothic ProN","Hiragino Sans","Noto Sans JP","Meiryo",sans-serif;
+  --body:"Yu Gothic","游ゴシック体","YuGothic","游ゴシック","Hiragino Kaku Gothic ProN","Hiragino Sans","Noto Sans JP","Meiryo",sans-serif;
+  color-scheme:light;
+}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){
+  --bg:#0F1715; --surface:#17221F; --ink:#E6EEEB; --muted:#9BADA7; --line:#2A3834; --grid:#22302C;
+  --accent:#4FC3A1; --accent-ink:#06201A; --accent-soft:#1B3A31;
+  --warn:#E3A850; --warn-soft:#3A2E17; --bad:#F2796C; --bad-soft:#3F1F1B;
+  --sl:58%; --tl:24%; --nl:62%; --on:#0B1512; color-scheme:dark;}}
+:root[data-theme="dark"]{
+  --bg:#0F1715; --surface:#17221F; --ink:#E6EEEB; --muted:#9BADA7; --line:#2A3834; --grid:#22302C;
+  --accent:#4FC3A1; --accent-ink:#06201A; --accent-soft:#1B3A31;
+  --warn:#E3A850; --warn-soft:#3A2E17; --bad:#F2796C; --bad-soft:#3F1F1B;
+  --sl:58%; --tl:24%; --nl:62%; --on:#0B1512; color-scheme:dark;}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font-family:var(--body);font-size:16px;font-weight:500;line-height:1.75;letter-spacing:.02em;-webkit-text-size-adjust:100%}
+h1,h2,h3,b{font-weight:700}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<style>
+.wrap{max-width:1180px;margin:0 auto;padding:28px 16px 90px}
+button{font:inherit;font-weight:500;letter-spacing:inherit;color:inherit;cursor:pointer}
+button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.top{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:20px}
+.top h1{font-size:26px;line-height:1.3;margin:0;letter-spacing:.04em}
+.top-r{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.top .date{color:var(--muted);font-size:14px;font-variant-numeric:tabular-nums}
+.banner{margin:0 0 16px;padding:12px 16px;border:1px solid var(--line);border-left:4px solid var(--warn);background:var(--warn-soft);border-radius:8px;font-size:14px}
+.banner.err{border-left-color:var(--bad);background:var(--bad-soft)}
+.btn{border:1px solid var(--line);background:var(--surface);border-radius:8px;padding:8px 16px;font-size:14px;line-height:1.5}
+.btn:hover{border-color:var(--accent)}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:var(--accent-ink);font-weight:700}
+.btn.primary:hover{filter:brightness(1.07)}
+.btn.sm{padding:4px 12px;font-size:13px}
+.btn.danger{color:var(--bad);border-color:var(--bad)}
+.btn.ghost{border-color:transparent;background:none;color:var(--muted)}
+.btn.ghost:hover{color:var(--ink);border-color:var(--line)}
+.icon{border:0;background:none;font-size:24px;line-height:1;color:var(--muted);padding:4px 10px}
+.chip{display:inline-block;padding:0 10px;border-radius:99px;font-size:13px;line-height:22px;font-weight:700;background:var(--accent-soft);color:var(--accent);white-space:nowrap;font-variant-numeric:tabular-nums}
+.due{font-size:13px;font-weight:700;color:var(--muted);white-space:nowrap;font-variant-numeric:tabular-nums}
+.due.over{color:var(--bad)}
+.muted{color:var(--muted)}
+</style>
+<div class="wrap">
+  <header class="top">
+    <h1>目標進捗ノート</h1>
+    <div class="top-r">
+      <div class="date" id="today"></div>
+      <button class="btn sm" type="button" id="btnExport">書き出し</button>
+      <button class="btn sm" type="button" id="btnImport">読み込み</button>
+      <input type="file" id="fileIn" accept="application/json,.json" hidden>
+    </div>
+  </header>
+  <div id="banner"></div>
+  <main id="app"></main>
+</div>
+<div id="modalRoot"></div>
+
+<style>
+.strip{display:grid;grid-template-columns:1fr 1fr 1fr 1.7fr;background:var(--surface);border:1px solid var(--line);border-radius:12px;margin-bottom:24px}
+.strip>div{padding:18px 22px;min-width:0}
+.strip>div+div{border-left:1px solid var(--line)}
+.strip .k{font-size:13px;color:var(--muted);margin-bottom:4px}
+.strip .v{font-size:30px;line-height:1.2;font-weight:700;font-variant-numeric:tabular-nums}
+.strip .v small{font-size:14px;font-weight:500;margin-left:3px;color:var(--muted)}
+.strip .v.txt{font-size:17px;line-height:1.5;overflow-wrap:anywhere}
+.strip .sub{font-size:13px;color:var(--muted);margin-top:2px}
+@media (max-width:640px){
+  .strip{grid-template-columns:1fr 1fr}
+  .strip>div{padding:14px 16px}
+  .strip>div:nth-child(3){border-left:0}
+  .strip>div:nth-child(n+3){border-top:1px solid var(--line)}
+  .strip>div:nth-child(4){border-left:1px solid var(--line)}
+}
+.tabs{display:flex;align-items:center;gap:6px;border-bottom:1px solid var(--line);margin-bottom:18px}
+.tab{background:none;border:0;border-bottom:3px solid transparent;padding:10px 16px;margin-bottom:-1px;font-weight:700;color:var(--muted)}
+.tab[aria-current="page"]{color:var(--ink);border-bottom-color:var(--accent)}
+.tools{display:flex;flex-wrap:wrap;gap:12px 20px;align-items:center;justify-content:space-between;margin-bottom:14px}
+.tools .grp{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:8px;overflow:hidden;background:var(--surface)}
+.seg button{border:0;background:none;padding:6px 14px;font-size:14px;font-weight:700;color:var(--muted)}
+.seg button[aria-pressed="true"]{background:var(--accent);color:var(--accent-ink)}
+.tg{display:inline-flex;align-items:center;gap:6px;font-size:14px;color:var(--muted);cursor:pointer;user-select:none}
+.tg input{accent-color:var(--accent);width:17px;height:17px;margin:0}
+</style>
+<style>
+/* ---- 横線カレンダー ---- */
+.gantt{--lw:420px;--wk:40px;background:var(--surface);border:1px solid var(--line);border-radius:12px;overflow:auto;max-height:76vh;position:relative}
+.gtrack{min-width:max-content;padding-right:64px;position:relative}
+.grow{display:flex;--solid:hsl(var(--h,212) 55% var(--sl));--track:hsl(var(--h,212) 45% var(--tl))}
+.grow.neu{--solid:hsl(220 10% var(--nl));--track:hsl(220 10% var(--tl))}
+.gl{flex:0 0 var(--lw);width:var(--lw);position:sticky;left:0;z-index:4;background:var(--surface);border-right:1px solid var(--line);border-bottom:1px solid var(--line);padding:14px 16px;min-width:0}
+.gc{flex:0 0 var(--cw);width:var(--cw);position:relative;border-bottom:1px solid var(--line);background-image:linear-gradient(to right,var(--grid) 1px,transparent 1px);background-size:var(--wk) 100%}
+.ghead{position:sticky;top:0;z-index:6;background:var(--surface)}
+.ghead .gc{background-image:none;display:flex}
+.ghead .gl{font-size:13px;color:var(--muted);padding:4px 16px;display:flex;align-items:center}
+.mcell{height:28px;line-height:28px;padding-left:10px;font-size:13px;font-weight:700;border-left:1px solid var(--line);background:var(--bg);overflow:hidden;white-space:nowrap}
+.mcell.alt{background:var(--grid)}
+.wcell{flex:0 0 var(--wk);width:var(--wk);height:28px;line-height:28px;text-align:center;font-size:12px;color:var(--muted);border-left:1px solid var(--grid);font-variant-numeric:tabular-nums}
+.wcell.now{background:var(--accent);color:var(--accent-ink);font-weight:700}
+.todayline{position:absolute;top:0;bottom:0;width:2px;background:var(--bad);z-index:2;pointer-events:none;opacity:.85}
+.ghd .gl{border-left:6px solid var(--solid);display:flex;flex-direction:column;justify-content:center;gap:4px;padding:16px 16px}
+.ghd .gname{background:none;border:0;padding:0;text-align:left;font-size:18px;font-weight:700;line-height:1.5;overflow-wrap:anywhere}
+.gmeta{display:flex;gap:10px;align-items:baseline;flex-wrap:wrap}
+.gmeta b{font-size:18px;font-variant-numeric:tabular-nums}
+.gspan{position:absolute;top:50%;height:8px;margin-top:-4px;border-radius:99px;background:var(--track);overflow:hidden}
+.gspan i{display:block;height:100%;background:var(--solid)}
+.gflag{position:absolute;top:10px;bottom:10px;width:2px;background:var(--solid)}
+.gflag::after{content:"期限";position:absolute;left:6px;top:-2px;font-size:11px;font-weight:700;color:var(--solid);white-space:nowrap}
+.li{display:grid;gap:8px;min-width:0}
+.l1{display:flex;justify-content:space-between;gap:12px;align-items:baseline;min-width:0}
+.nm{background:none;border:0;padding:0;text-align:left;min-width:0;flex:1;font-size:16px;line-height:1.5;overflow-wrap:anywhere}
+.nm:hover{color:var(--accent);text-decoration:underline}
+.pc{font-size:16px;font-weight:700;font-variant-numeric:tabular-nums}
+.lg{font-size:13px;color:var(--muted);display:flex;align-items:center;gap:6px;min-width:0}
+.dot{width:10px;height:10px;border-radius:50%;flex:none;background:var(--solid)}
+.l2{display:flex;gap:10px;align-items:center;justify-content:space-between}
+.nx{font-size:14px;line-height:1.65;padding-left:10px;border-left:3px solid var(--solid);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
+.nx b{font-size:11px;background:var(--solid);color:var(--on);border-radius:4px;padding:1px 6px;margin-right:8px;vertical-align:1px}
+.nx.none{color:var(--muted);border-left-color:var(--line)}
+.bar2{position:absolute;top:50%;height:24px;margin-top:-12px;border-radius:6px;background:var(--track);border:1px solid var(--solid);overflow:hidden;cursor:pointer;z-index:1;padding:0}
+.bar2 i{position:absolute;left:0;top:0;bottom:0;background:var(--solid)}
+.bar2 u{position:absolute;top:0;bottom:0;width:2px;background:var(--ink);opacity:.55}
+.bar2.over{border:2px solid var(--bad)}
+.bar2.done{opacity:.6}
+.blabel{position:absolute;top:50%;margin-top:-10px;line-height:20px;font-size:12px;font-weight:700;white-space:nowrap;color:var(--ink);z-index:1;font-variant-numeric:tabular-nums;pointer-events:none}
+.dia{position:absolute;top:50%;width:18px;height:18px;margin:-9px 0 0 -9px;transform:rotate(45deg);background:var(--solid);border-radius:3px;border:0;padding:0;z-index:1;cursor:pointer}
+.dia.done{background:var(--track);box-shadow:inset 0 0 0 2px var(--solid)}
+.dia.over{box-shadow:0 0 0 2px var(--bad)}
+.addrow .gl{padding:6px 16px;font-size:13px;color:var(--muted);display:flex;align-items:center;min-height:36px}
+.addrow .gc{display:flex}
+.addcell{flex:0 0 var(--wk);width:var(--wk);border:0;border-left:1px solid transparent;background:none;height:36px;padding:0;color:transparent;font-size:16px}
+.addcell:hover{background:var(--accent-soft);color:var(--accent)}
+.gantt-note{font-size:13px;color:var(--muted);margin:10px 2px 0}
+@media (max-width:700px){
+  .gantt{--lw:196px;--wk:34px;max-height:80vh}
+  .gl{padding:12px 12px}
+  .ghd .gl{padding:12px 12px}
+  .ghd .gname{font-size:16px}
+  .nm,.pc{font-size:15px}
+  .nx{-webkit-line-clamp:3;font-size:13px}
+  .l2{flex-wrap:wrap}
+}
+</style>
+<style>
+.goal{background:var(--surface);border:1px solid var(--line);border-radius:12px;margin-bottom:20px;--solid:hsl(var(--h,212) 55% var(--sl));--track:hsl(var(--h,212) 45% var(--tl))}
+.goal-head{display:grid;grid-template-columns:1fr auto;gap:8px 16px;padding:20px 22px 14px;align-items:start;border-left:6px solid var(--solid);border-radius:12px 12px 0 0}
+.goal-head h3{margin:0;font-size:20px;line-height:1.5;overflow-wrap:anywhere}
+.goal-head .meta{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-top:4px}
+.goal-head .note{grid-column:1/-1;margin:0;color:var(--muted);font-size:14px;overflow-wrap:anywhere}
+.big{font-size:36px;line-height:1.1;font-weight:700;font-variant-numeric:tabular-nums;text-align:right}
+.big small{font-size:16px;margin-left:2px;color:var(--muted);font-weight:500}
+.big.none{font-size:15px;color:var(--muted);font-weight:500}
+.goal-bar{padding:0 22px 14px}
+.bar{height:8px;border-radius:99px;background:var(--track);overflow:hidden}
+.bar>i{display:block;height:100%;background:var(--solid);border-radius:99px}
+.goal-actions{display:flex;gap:8px;padding:0 22px 18px;flex-wrap:wrap}
+.aps{border-top:1px solid var(--line)}
+.ap{display:grid;grid-template-columns:1fr auto;gap:10px 16px;padding:18px 22px;align-items:start}
+.ap+.ap{border-top:1px dashed var(--line)}
+.ap .name{font-weight:700;font-size:16px;overflow-wrap:anywhere}
+.ap .nums{display:flex;gap:12px;flex-wrap:wrap;align-items:baseline;margin-top:2px}
+.ap .btns{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end}
+.ap .bar{grid-column:1/-1;height:6px}
+.ap .nx,.ap .lm{grid-column:1/-1}
+.lm{font-size:13px;color:var(--muted);overflow-wrap:anywhere}
+.empty-aps{padding:16px 22px;color:var(--muted);font-size:14px;border-top:1px solid var(--line)}
+@media (max-width:520px){.ap{grid-template-columns:1fr}.ap .btns{justify-content:flex-start}.big{font-size:28px}.goal-head,.ap{padding-left:16px;padding-right:16px}.goal-bar,.goal-actions{padding-left:16px;padding-right:16px}}
+.empty{background:var(--surface);border:1px dashed var(--line);border-radius:12px;padding:40px 22px;text-align:center}
+.empty h3{font-size:20px;margin:0 0 8px}
+.empty p{margin:0 auto 20px;color:var(--muted);max-width:46ch}
+.empty .row{display:flex;gap:10px;justify-content:center;flex-wrap:wrap}
+</style>
+<style>
+.overlay{position:fixed;inset:0;background:rgba(8,16,13,.5);display:flex;align-items:flex-start;justify-content:center;padding:4vh 12px;overflow:auto;z-index:50}
+.sheet{background:var(--surface);color:var(--ink);border:1px solid var(--line);border-radius:14px;width:100%;max-width:520px;box-shadow:0 18px 50px rgba(0,0,0,.28)}
+.sheet-head{display:flex;justify-content:space-between;align-items:center;padding:16px 12px 6px 24px}
+.sheet-head h2{font-size:20px;margin:0}
+.sheet-body{padding:10px 24px 24px}
+.form{display:grid;gap:18px}
+.form .grid2{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+.form label{display:grid;gap:6px;font-size:14px;font-weight:700}
+.form label .hint{font-weight:500;color:var(--muted);font-size:13px}
+.form input,.form select,.form textarea{font:inherit;font-size:16px;font-weight:500;letter-spacing:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:10px 12px;width:100%;min-width:0}
+.form .err{color:var(--bad);font-size:14px}
+.form .err:empty{display:none}
+.form .actions{display:flex;gap:10px;justify-content:space-between;align-items:center;margin-top:2px}
+.form .actions .r{display:flex;gap:10px;margin-left:auto}
+.form .pick{display:grid;gap:10px}
+.cur{padding:14px 16px;border-radius:10px;background:var(--bg);display:grid;gap:6px;--solid:var(--accent)}
+.cur-t{font-weight:700;font-size:16px;overflow-wrap:anywhere}
+.cur-s{font-size:14px;color:var(--muted)}
+.cur-n{font-size:14px;overflow-wrap:anywhere}
+.cur-n b{font-size:11px;background:var(--accent);color:var(--accent-ink);border-radius:4px;padding:1px 6px;margin-right:8px}
+.flash{font-size:14px;font-weight:700;color:var(--accent)}
+.hist{border-top:1px solid var(--line);padding-top:16px}
+.hist h3{margin:0 0 4px;font-size:16px}
+.log{list-style:none;margin:0;padding:0}
+.log li{padding:14px 0;border-top:1px solid var(--line);display:grid;gap:6px}
+.log li:first-child{border-top:0}
+.log .lh{display:flex;gap:10px;align-items:center}
+.log .lh .btn{margin-left:auto}
+.log .dt{color:var(--muted);font-size:14px;font-variant-numeric:tabular-nums}
+.log .memo{font-size:15px;overflow-wrap:anywhere;white-space:pre-wrap}
+.log .nxl{font-size:14px;color:var(--muted);overflow-wrap:anywhere;white-space:pre-wrap}
+.log .nxl b{font-size:11px;background:var(--line);color:var(--ink);border-radius:4px;padding:1px 6px;margin-right:8px}
+</style>
+
+<script>
+(function(){
+"use strict";
+
+/* ---------- helpers ---------- */
+const $ = (s) => document.querySelector(s);
+function h(tag, attrs, ...kids){
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})){
+    if (v == null || v === false) continue;
+    if (k === "class") e.className = v;
+    else if (k.startsWith("on")) e.addEventListener(k.slice(2), v);
+    else if (k === "value" || k === "checked" || k === "disabled" || k === "selected") e[k] = v;
+    else e.setAttribute(k, v === true ? "" : v);
+  }
+  (function add(list){
+    for (const c of list){
+      if (c == null || c === false) continue;
+      if (Array.isArray(c)) add(c);
+      else e.append(c instanceof Node ? c : document.createTextNode(String(c)));
+    }
+  })(kids);
+  return e;
+}
+const pad = (n) => String(n).padStart(2, "0");
+const ymd = (d) => d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" + pad(d.getDate());
+const today = () => ymd(new Date());
+const parse = (s) => { const p = s.split("-").map(Number); return new Date(p[0], p[1] - 1, p[2]); };
+const isDate = (s) => typeof s === "string" && /^\d{4}-\d{2}-\d{2}$/.test(s) && !isNaN(parse(s).getTime());
+const between = (a, b) => Math.round((parse(b) - parse(a)) / 864e5);
+const addD = (s, n) => { const d = parse(s); d.setDate(d.getDate() + n); return ymd(d); };
+const diffDays = (s) => between(today(), s);
+const mondayOf = (s) => { const d = parse(s); d.setDate(d.getDate() - ((d.getDay() + 6) % 7)); return ymd(d); };
+const WD = ["日", "月", "火", "水", "木", "金", "土"];
+const md = (s) => { const d = parse(s); return (d.getMonth() + 1) + "/" + d.getDate(); };
+const mdw = (s) => md(s) + "(" + WD[parse(s).getDay()] + ")";
+const uid = (p) => p + "_" + ((window.crypto && crypto.randomUUID) ? crypto.randomUUID().slice(0, 12) : Date.now().toString(36) + Math.random().toString(36).slice(2, 8));
+const clamp = (n, a, b) => Math.max(a, Math.min(b, n));
+
+const COLW_D = 40, COLW_M = 34;
+const HUES = [212, 165, 32, 338, 96, 266, 190, 12];
+const DEFAULT_END = "2027-03-31";
+
+/* ---------- store ---------- */
+const KEY = "goal-tracker-v1", UIKEY = "goal-tracker-ui-v1";
+const store = { items: new Map(), warn: false };
+const ui = { mode: "goal", showAP: true, showMS: true, hideDone: false };
+
+function setBanner(text, isErr){
+  const b = $("#banner");
+  b.replaceChildren();
+  if (text) b.append(h("div", { class: "banner" + (isErr ? " err" : ""), role: "status" }, text));
+}
+let toastTimer = null;
+function toast(text){ setBanner(text, false); clearTimeout(toastTimer); toastTimer = setTimeout(() => { if (!store.warn) setBanner(null); }, 5000); }
+
+/* 古い形式(数値目標つきAP、メモ1件のマイルストーン)を新しい形式にそろえる */
+function normalize(x){
+  if (x.type === "ap"){
+    if (!isDate(x.from)) x.from = x.createdAt ? ymd(new Date(x.createdAt)) : today();
+    if (isDate(x.due) && x.due < x.from) x.from = x.due;
+    if (!isDate(x.due)) x.due = "";
+    if (x.pct == null){
+      const span = Number(x.target) - Number(x.start);
+      x.pct = isFinite(span) && span !== 0 ? clamp(Math.round((Number(x.actual) - Number(x.start)) / span * 100), 0, 100) : 0;
+    }
+    x.log = (x.log || []).map((l) => {
+      if (l.memo == null || l.memo === "") {
+        if (l.delta != null) l = Object.assign({}, l, { memo: "実績 " + (l.delta > 0 ? "+" : "") + l.delta + (x.unit || "") });
+      }
+      return l;
+    });
+  }
+  if (x.type === "milestone"){
+    if (x.pct == null) x.pct = x.done ? 100 : 0;
+    if (!isDate(x.from)) x.from = "";
+    x.log = x.log || [];
+    if (x.memo){ x.log.push({ id: uid("l"), at: today(), pct: x.pct, memo: x.memo, next: "" }); x.memo = ""; }
+  }
+  return x;
+}
+function persist(){
+  try{
+    localStorage.setItem(KEY, JSON.stringify({ v: 3, items: [...store.items.values()] }));
+    if (store.warn){ store.warn = false; setBanner(null); }
+  } catch (e){
+    store.warn = true;
+    setBanner("このブラウザではデータを保存できません。右上の「書き出し」でバックアップしてください。", true);
+  }
+}
+function saveUi(){ try{ localStorage.setItem(UIKEY, JSON.stringify(ui)); } catch (e){} }
+function put(doc){ store.items.set(doc.id, doc); persist(); render(); }
+function remove(id){ store.items.delete(id); persist(); render(); }
+const all = (type) => [...store.items.values()].filter((x) => x.type === type);
+const get = (id) => store.items.get(id);
+const byCreated = (a, b) => (a.createdAt || 0) - (b.createdAt || 0);
+function settings(){ return get("settings") || { type: "settings", id: "settings", end: DEFAULT_END }; }
+
+function exportData(){
+  const blob = new Blob([JSON.stringify({ v: 3, items: [...store.items.values()] }, null, 2)], { type: "application/json" });
+  const a = h("a", { href: URL.createObjectURL(blob), download: "goal-tracker-" + today() + ".json" });
+  document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+}
+function importData(file){
+  const r = new FileReader();
+  r.onload = () => {
+    try{
+      const d = JSON.parse(r.result);
+      if (!d || !Array.isArray(d.items)) throw 0;
+      const items = d.items.filter((x) => x && x.type && x.id).map(normalize);
+      confirmBox("バックアップ(" + items.length + "件)を読み込みます。いまのデータは置き換わります。", "読み込む", () => {
+        store.items = new Map(items.map((x) => [x.id, x]));
+        persist(); render();
+      });
+    } catch (e){ setBanner("このファイルは読み込めません。書き出したJSONファイルを選んでください。", true); }
+  };
+  r.readAsText(file);
+}
+
+/* ---------- domain ---------- */
+const pctNum = (it) => clamp(Math.round(Number(it.pct) || 0), 0, 100);
+const apPct = (a) => pctNum(a) / 100;
+const apsOf = (gid) => all("ap").filter((a) => a.goalId === gid).sort(byCreated);
+function goalPct(g){
+  const aps = apsOf(g.id);
+  if (!aps.length) return null;
+  return aps.reduce((s, a) => s + apPct(a), 0) / aps.length;
+}
+const pctText = (p) => Math.floor(p * 100 + 1e-9);
+function goalHue(g){
+  if (g && g.hue != null) return g.hue;
+  const i = all("goal").sort(byCreated).findIndex((x) => g && x.id === g.id);
+  return HUES[(i < 0 ? 0 : i) % HUES.length];
+}
+function goalOfMs(m){
+  if (!m.link) return "";
+  const it = get(m.link.split(":")[1]);
+  if (!it) return "";
+  return it.type === "goal" ? it.id : it.goalId;
+}
+const dueOf = (it) => (it.type === "ap" ? it.due : it.date);
+const nameOf = (it) => (it.type === "ap" ? it.name : it.title);
+const nextOf = (it) => { const l = it.log || []; return l.length ? (l[l.length - 1].next || "") : ""; };
+const lastMemo = (it) => { const l = (it.log || []).filter((x) => x.memo); return l.length ? l[l.length - 1].memo : ""; };
+
+function dueTag(date, done){
+  if (!date) return h("span", { class: "due" }, "期限 未設定");
+  const over = !done && diffDays(date) < 0;
+  return h("span", { class: "due" + (over ? " over" : "") }, "期限 " + mdw(date));
+}
+
+/* ---------- modal ---------- */
+const modalRoot = $("#modalRoot");
+function closeModal(){ modalRoot.replaceChildren(); }
+function openModal(title, body){
+  closeModal();
+  let downOnBg = false;
+  const ov = h("div", { class: "overlay",
+      onmousedown: (e) => { downOnBg = e.target === ov; },
+      onclick: (e) => { if (downOnBg && e.target === ov) closeModal(); } },
+    h("div", { class: "sheet", role: "dialog", "aria-modal": "true", "aria-label": title },
+      h("div", { class: "sheet-head" }, h("h2", {}, title),
+        h("button", { class: "icon", type: "button", "aria-label": "閉じる", onclick: closeModal }, "×")),
+      h("div", { class: "sheet-body" }, body)));
+  modalRoot.append(ov);
+  const first = ov.querySelector("input,select,textarea");
+  if (first && !/Mobi|Android|iPhone/i.test(navigator.userAgent)) first.focus();
+}
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeModal(); });
+
+function confirmBox(msg, label, onYes){
+  openModal("確認", h("div", { class: "form" },
+    h("p", { style: "margin:0;overflow-wrap:anywhere" }, msg),
+    h("div", { class: "actions" },
+      h("button", { class: "btn", type: "button", onclick: closeModal }, "やめる"),
+      h("button", { class: "btn danger", type: "button", onclick: () => { closeModal(); onYes(); } }, label))));
+}
+
+/* fields: {key,label,type,value,required,options,hint,half,placeholder,rows} */
+function openForm(o){
+  const refs = {};
+  const err = h("div", { class: "err", role: "alert" });
+  const form = h("form", { class: "form", novalidate: true });
+  let row = null;
+  if (o.header) form.append(o.header);
+  o.fields.forEach((fd) => {
+    let input;
+    if (fd.type === "textarea") input = h("textarea", { rows: fd.rows || 3 });
+    else if (fd.type === "select"){
+      input = h("select");
+      fd.options.forEach((op) => {
+        if (op.group){
+          const g = h("optgroup", { label: op.group });
+          op.options.forEach((x) => g.append(h("option", { value: x.value }, x.label)));
+          input.append(g);
+        } else input.append(h("option", { value: op.value }, op.label));
+      });
+    } else {
+      input = h("input", { type: fd.type || "text" });
+      if (fd.type === "number"){ input.setAttribute("step", "any"); input.setAttribute("inputmode", "decimal"); }
+      if (fd.type === "date") input.setAttribute("placeholder", "2027-01-31");
+    }
+    input.id = "f-" + fd.key;
+    input.value = fd.value == null ? "" : String(fd.value);
+    if (fd.placeholder) input.setAttribute("placeholder", fd.placeholder);
+    refs[fd.key] = input;
+    const lab = h("label", { for: "f-" + fd.key }, fd.label + (fd.required ? " *" : ""), fd.hint ? h("span", { class: "hint" }, fd.hint) : null, input);
+    if (fd.half){
+      if (!row){ row = h("div", { class: "grid2" }); form.append(row); }
+      row.append(lab);
+      if (row.children.length === 2) row = null;
+    } else { row = null; form.append(lab); }
+  });
+  form.append(err);
+  form.append(h("div", { class: "actions" },
+    o.onDelete ? h("button", { class: "btn danger", type: "button", onclick: o.onDelete }, "削除") : h("span"),
+    h("div", { class: "r" },
+      h("button", { class: "btn", type: "button", onclick: closeModal }, "キャンセル"),
+      h("button", { class: "btn primary", type: "submit" }, o.submit || "保存"))));
+  if (o.footer) form.append(o.footer);
+  form.addEventListener("submit", (e) => {
+    e.preventDefault();
+    const vals = {};
+    for (const fd of o.fields){
+      let v = refs[fd.key].value.trim();
+      if (fd.required && v === ""){ err.textContent = "「" + fd.label + "」を入力してください。"; refs[fd.key].focus(); return; }
+      if (fd.type === "number" && v !== ""){
+        const n = Number(v);
+        if (!Number.isFinite(n)){ err.textContent = "「" + fd.label + "」は数字で入力してください。"; refs[fd.key].focus(); return; }
+        v = n;
+      }
+      if (fd.type === "date" && v !== "" && !isDate(v)){ err.textContent = "「" + fd.label + "」は 2027-01-31 の形式で入力してください。"; refs[fd.key].focus(); return; }
+      vals[fd.key] = v;
+    }
+    const msg = o.validate ? o.validate(vals) : null;
+    if (msg){ err.textContent = msg; return; }
+    closeModal();
+    o.onSubmit(vals);
+  });
+  openModal(o.title, form);
+}
+
+/* ---------- actions ---------- */
+function goalForm(g){
+  openForm({
+    title: g ? "目標を編集" : "目標を追加",
+    fields: [
+      { key: "name", label: "目標", required: true, value: g && g.name, placeholder: "例: 資格試験に合格する" },
+      { key: "due", label: "期日", type: "date", value: g && g.due },
+      { key: "note", label: "メモ", type: "textarea", value: g && g.note, placeholder: "達成の基準など" }
+    ],
+    onSubmit: (v) => put(Object.assign({}, g || { type: "goal", id: uid("g"), createdAt: Date.now(), hue: HUES[all("goal").length % HUES.length] }, { name: v.name, due: v.due, note: v.note })),
+    onDelete: g ? () => confirmBox("目標「" + g.name + "」と、そのアクションプランをすべて削除します。", "削除する", () => {
+      apsOf(g.id).forEach((a) => store.items.delete(a.id));
+      all("milestone").filter((m) => goalOfMs(m) === g.id).forEach((m) => store.items.set(m.id, Object.assign({}, m, { link: "" })));
+      remove(g.id);
+    }) : null
+  });
+}
+const goalOptions = () => all("goal").sort(byCreated).map((g) => ({ value: g.id, label: g.name }));
+const firstEntry = (next) => (next ? [{ id: uid("l"), at: today(), pct: 0, memo: "", next: next }] : []);
+
+function apForm(goalId, ap, preset){
+  if (!all("goal").length){ toast("先に目標を作ると、その下にアクションプランを追加できます。"); goalForm(); return; }
+  preset = preset || {};
+  openForm({
+    title: ap ? "アクションプランを編集" : "アクションプランを追加",
+    fields: [
+      { key: "goalId", label: "目標", type: "select", options: goalOptions(), value: (ap && ap.goalId) || goalId || all("goal").sort(byCreated)[0].id },
+      { key: "name", label: "アクションプラン", required: true, value: ap && ap.name, placeholder: "例: 問題集を解く" },
+      { key: "from", label: "開始日", type: "date", required: true, half: true, value: ap ? ap.from : (preset.from || today()) },
+      { key: "due", label: "期限", type: "date", required: true, half: true, value: ap ? ap.due : (preset.due || addD(today(), 28)) }
+    ].concat(ap ? [] : [{ key: "next", label: "次にやること", type: "textarea", rows: 2, placeholder: "最初の一歩(あとから記録で更新できます)" }]),
+    validate: (v) => (v.due < v.from ? "期限は開始日より後の日付にしてください。" : null),
+    onSubmit: (v) => {
+      if (!ap) put({ type: "ap", id: uid("a"), goalId: v.goalId, name: v.name, from: v.from, due: v.due, pct: 0, log: firstEntry(v.next), createdAt: Date.now() });
+      else put(Object.assign({}, ap, { goalId: v.goalId, name: v.name, from: v.from, due: v.due }));
+    },
+    onDelete: ap ? () => confirmBox("アクションプラン「" + ap.name + "」を削除します。", "削除する", () => {
+      all("milestone").filter((m) => m.link === "ap:" + ap.id).forEach((m) => store.items.set(m.id, Object.assign({}, m, { link: "" })));
+      remove(ap.id);
+    }) : null
+  });
+}
+function msForm(m, preset){
+  preset = preset || {};
+  const goals = all("goal").sort(byCreated);
+  const opts = [{ value: "", label: "関連なし(単独のマイルストーン)" }];
+  if (goals.length) opts.push({ group: "目標", options: goals.map((g) => ({ value: "goal:" + g.id, label: g.name })) });
+  const apOpts = [];
+  goals.forEach((g) => apsOf(g.id).forEach((a) => apOpts.push({ value: "ap:" + a.id, label: g.name + " › " + a.name })));
+  if (apOpts.length) opts.push({ group: "アクションプラン", options: apOpts });
+  openForm({
+    title: m ? "マイルストーンを編集" : "マイルストーンを追加",
+    fields: [
+      { key: "title", label: "マイルストーン", required: true, value: m && m.title, placeholder: "例: 模試を受ける、健康診断" },
+      { key: "from", label: "開始日", type: "date", half: true, value: m ? m.from : (preset.from || ""), hint: "空欄なら期限日だけ◆で表示" },
+      { key: "date", label: "期限", type: "date", required: true, half: true, value: m ? m.date : (preset.due || addD(today(), 7)) },
+      { key: "link", label: "関連づけ", type: "select", options: opts, value: m ? m.link : (preset.link || ""), hint: "目標やAP以外のことなら「関連なし」" },
+      { key: "note", label: "達成条件", type: "textarea", rows: 2, value: m && m.note, placeholder: "どうなったら完了か" }
+    ].concat(m ? [] : [{ key: "next", label: "次にやること", type: "textarea", rows: 2, placeholder: "最初の一歩(あとから記録で更新できます)" }]),
+    validate: (v) => (v.from && v.date < v.from ? "期限は開始日より後の日付にしてください。" : null),
+    onSubmit: (v) => {
+      if (!m) put({ type: "milestone", id: uid("m"), title: v.title, from: v.from, date: v.date, link: v.link, note: v.note, pct: 0, done: false, log: firstEntry(v.next), createdAt: Date.now() });
+      else put(Object.assign({}, m, { title: v.title, from: v.from, date: v.date, link: v.link, note: v.note }));
+    },
+    onDelete: m ? () => confirmBox("マイルストーン「" + m.title + "」を削除します。", "削除する", () => remove(m.id)) : null
+  });
+}
+
+/* 記録と履歴を1つの画面にまとめる */
+function addEntry(it, e){
+  const cur = get(it.id) || it;
+  const log = (cur.log || []).concat([{ id: uid("l"), at: e.at, pct: e.pct, memo: e.memo, next: e.next }]).slice(-300);
+  const next = Object.assign({}, cur, { pct: e.pct, log: log });
+  if (cur.type === "milestone"){ next.done = e.pct >= 100; next.doneAt = e.pct >= 100 ? e.at : null; }
+  put(next);
+}
+function recordModal(id, flash){
+  const it = get(id);
+  if (!it) return;
+  const nx = nextOf(it);
+  const header = h("div", { class: "cur" },
+    h("div", { class: "cur-t" }, nameOf(it)),
+    h("div", { class: "cur-s" }, "いまの進捗 " + pctNum(it) + "%" + (dueOf(it) ? "   期限 " + mdw(dueOf(it)) : "")),
+    nx ? h("div", { class: "cur-n" }, h("b", {}, "次"), nx) : null,
+    flash ? h("div", { class: "flash" }, "記録しました") : null);
+  const log = (it.log || []).slice().reverse();
+  const footer = h("section", { class: "hist" },
+    h("h3", {}, "履歴"),
+    log.length ? h("ul", { class: "log" }, log.map((l) => h("li", {},
+      h("div", { class: "lh" },
+        h("span", { class: "dt" }, l.at.replace(/-/g, "/")),
+        l.pct != null ? h("span", { class: "chip" }, l.pct + "%") : null,
+        h("button", { class: "btn ghost sm", type: "button", onclick: () => confirmBox("この記録を削除します。", "削除する", () => {
+          const cur = get(id);
+          put(Object.assign({}, cur, { log: (cur.log || []).filter((x) => x.id !== l.id) }));
+          recordModal(id);
+        }) }, "削除")),
+      l.memo ? h("div", { class: "memo" }, l.memo) : null,
+      l.next ? h("div", { class: "nxl" }, h("b", {}, "次"), l.next) : null)))
+      : h("p", { class: "muted", style: "margin:6px 0 0" }, "まだ記録がありません。"));
+  openForm({
+    title: "記録",
+    submit: "記録する",
+    header: header,
+    footer: footer,
+    fields: [
+      { key: "at", label: "日付", type: "date", half: true, value: today() },
+      { key: "pct", label: "進捗(%)", type: "number", required: true, half: true, value: pctNum(it), hint: "0〜100" },
+      { key: "memo", label: "進捗メモ", type: "textarea", rows: 3, placeholder: "やったこと、気づいたこと" },
+      { key: "next", label: "次にやること", type: "textarea", rows: 2, value: nx, hint: "終わっていたら書き換え、なければ空欄", placeholder: "次の一歩" }
+    ],
+    validate: (v) => (v.pct < 0 || v.pct > 100 ? "進捗は0〜100で入力してください。" : null),
+    onSubmit: (v) => { addEntry(it, { at: v.at || today(), pct: Math.round(v.pct), memo: v.memo, next: v.next }); recordModal(id, true); }
+  });
+}
+
+function periodForm(){
+  openForm({
+    title: "表示期間",
+    fields: [{ key: "end", label: "カレンダーの終了日", type: "date", required: true, value: settings().end, hint: "開始は今月の頭。予定がはみ出すと自動で広がります" }],
+    onSubmit: (v) => put(Object.assign({}, settings(), { end: v.end }))
+  });
+}
+function weekPick(goalId, mon){
+  const sun = addD(mon, 6);
+  openModal("この週に予定を追加", h("div", { class: "pick" },
+    h("div", { class: "cur" }, h("div", { class: "cur-t" }, md(mon) + " 〜 " + md(sun) + " の週")),
+    goalId ? h("button", { class: "btn primary", type: "button", onclick: () => { closeModal(); apForm(goalId, null, { from: mon, due: sun }); } }, "アクションプランを追加") : null,
+    h("button", { class: "btn", type: "button", onclick: () => { closeModal(); msForm(null, { from: "", due: sun, link: goalId ? "goal:" + goalId : "" }); } }, "マイルストーンを追加")));
+}
+
+function loadSample(){
+  const t = (n) => addD(today(), n);
+  const g1 = uid("g"), g2 = uid("g");
+  const L = (n, pct, memo, next) => [{ id: uid("l"), at: t(n), pct: pct, memo: memo, next: next }];
+  const docs = [
+    { type: "goal", id: g1, name: "[例] TOEIC 800点を取る", due: t(100), note: "サンプルです。自由に編集・削除できます。", hue: HUES[0], createdAt: Date.now() },
+    { type: "ap", id: uid("a"), goalId: g1, name: "単語帳を覚える", pct: 40, from: t(-7), due: t(40), log: L(-1, 40, "Unit 1〜6まで終わった。間違えた単語に印をつけた。", "Unit 7〜8を覚えて、印の単語を見直す"), createdAt: Date.now() + 1 },
+    { type: "ap", id: uid("a"), goalId: g1, name: "公式問題集を解く", pct: 15, from: t(14), due: t(75), log: L(0, 15, "時間を測ってPart5だけ試した。", "第1回をPart1から通しで解く"), createdAt: Date.now() + 2 },
+    { type: "ap", id: uid("a"), goalId: g1, name: "リスニング練習", pct: 30, from: t(-3), due: t(95), log: L(-2, 30, "通勤中に3回分。", "シャドーイングを週3回に増やす"), createdAt: Date.now() + 3 },
+    { type: "milestone", id: uid("m"), title: "[例] 模試を受ける", from: "", date: t(35), link: "goal:" + g1, note: "目標スコア700点", pct: 0, done: false, log: L(0, 0, "", "申込ページで日程を確認する"), createdAt: Date.now() + 4 },
+    { type: "goal", id: g2, name: "[例] 体重を65kgまで落とす", due: t(110), note: "", hue: HUES[1], createdAt: Date.now() + 5 },
+    { type: "ap", id: uid("a"), goalId: g2, name: "食事の記録をつける", pct: 20, from: t(0), due: t(105), log: L(0, 20, "朝と昼を記録した。", "夜も写真で残す"), createdAt: Date.now() + 6 },
+    { type: "ap", id: uid("a"), goalId: g2, name: "ウォーキング", pct: 15, from: t(-7), due: t(60), log: L(-2, 15, "週2回、30分。", ""), createdAt: Date.now() + 7 },
+    { type: "milestone", id: uid("m"), title: "[例] 中間チェック", from: t(30), date: t(50), link: "goal:" + g2, note: "", pct: 20, done: false, log: L(0, 20, "", "体組成計で現在値を測る"), createdAt: Date.now() + 8 },
+    { type: "milestone", id: uid("m"), title: "[例] 健康診断", from: "", date: t(20), link: "", note: "目標とは別の予定", pct: 0, done: false, log: [], createdAt: Date.now() + 9 }
+  ];
+  docs.forEach((d) => store.items.set(d.id, d));
+  persist(); render();
+}
+
+/* ---------- schedule ---------- */
+function collectItems(){
+  const aps = all("ap").map((a) => ({ kind: "ap", id: a.id, goalId: a.goalId, from: a.from || "", due: a.due || "", done: pctNum(a) >= 100, ref: a }));
+  const mss = all("milestone").map((m) => ({ kind: "ms", id: m.id, goalId: goalOfMs(m), from: m.from || "", due: m.date, done: pctNum(m) >= 100, ref: m }));
+  return aps.concat(mss);
+}
+const visible = (items) => items.filter((it) => (it.kind === "ap" ? ui.showAP : ui.showMS) && !(ui.hideDone && it.done));
+function makeGrid(items){
+  const d0 = new Date();
+  let s = mondayOf(ymd(new Date(d0.getFullYear(), d0.getMonth(), 1)));
+  const st = settings().end;
+  let e = isDate(st) && st > addD(today(), 28) ? st : addD(today(), 28);
+  const consider = (d) => { if (!isDate(d)) return; if (d < s) s = mondayOf(d); if (d > e) e = d; };
+  items.forEach((it) => { consider(it.from); consider(it.due); });
+  all("goal").forEach((g) => consider(g.due));
+  const maxE = addD(s, 7 * 104);
+  if (e > maxE) e = maxE;
+  const weeks = [];
+  for (let m = s; m <= e; m = addD(m, 7)) weeks.push(m);
+  const narrow = window.matchMedia && window.matchMedia("(max-width:700px)").matches;
+  return { start: s, weeks: weeks, W: narrow ? COLW_M : COLW_D };
+}
+const xOf = (g, d) => between(g.start, d) / 7 * g.W;
+const dot = (goal) => h("span", { class: "dot", style: "--h:" + goalHue(goal) });
+
+function leftItem(it, showGoal){
+  const isAp = it.type === "ap", pct = pctNum(it), done = pct >= 100, nx = nextOf(it);
+  const goal = get(isAp ? it.goalId : goalOfMs(it));
+  return h("div", { class: "li" },
+    h("div", { class: "l1" },
+      h("button", { class: "nm", type: "button", title: nameOf(it), onclick: () => (isAp ? apForm(it.goalId, it) : msForm(it)) }, (done ? "✓ " : isAp ? "" : "◆ ") + nameOf(it)),
+      h("span", { class: "pc" }, pct + "%")),
+    showGoal ? h("div", { class: "lg" }, goal ? [dot(goal), goal.name] : "目標なし") : null,
+    h("div", { class: "l2" }, dueTag(dueOf(it), done),
+      h("button", { class: "btn sm primary", type: "button", onclick: () => recordModal(it.id) }, "記録")),
+    done ? null : (nx ? h("div", { class: "nx", title: nx }, h("b", {}, "次"), nx) : h("div", { class: "nx none" }, "次にやること: 未設定")));
+}
+function barAP(a, g){
+  const p = apPct(a);
+  if (!a.due) return null;
+  const x1 = xOf(g, a.from), x2 = xOf(g, addD(a.due, 1));
+  const w = Math.max(16, x2 - x1);
+  const over = p < 1 && diffDays(a.due) < 0;
+  const kids = [h("i", { style: "width:" + (p * 100) + "%" })];
+  if (p < 1 && diffDays(a.from) <= 0 && diffDays(a.due) >= 0){
+    const total = between(a.from, a.due) + 1;
+    kids.push(h("u", { style: "left:" + ((between(a.from, today()) + 1) / total * 100) + "%", title: "今日までの予定ペース" }));
+  }
+  return [
+    h("button", { class: "bar2" + (over ? " over" : "") + (p >= 1 ? " done" : ""), type: "button", style: "left:" + x1 + "px;width:" + w + "px", title: a.name + "  " + md(a.from) + "〜" + md(a.due) + "  " + pctText(p) + "%", "aria-label": a.name + " の記録を開く", onclick: () => recordModal(a.id) }, kids),
+    h("span", { class: "blabel", style: "left:" + (x1 + w + 8) + "px" }, pctText(p) + "%")
+  ];
+}
+function barMS(m, g){
+  const pct = pctNum(m), done = pct >= 100, over = !done && diffDays(m.date) < 0;
+  const out = [];
+  const cx = xOf(g, m.date) + g.W / 14;
+  let labelX = cx + 16;
+  if (m.from){
+    const x1 = xOf(g, m.from), x2 = xOf(g, addD(m.date, 1));
+    out.push(h("button", { class: "bar2" + (over ? " over" : "") + (done ? " done" : ""), type: "button", style: "left:" + x1 + "px;width:" + Math.max(16, x2 - x1) + "px", title: m.title + "  " + md(m.from) + "〜" + md(m.date), "aria-label": m.title + " の記録を開く", onclick: () => recordModal(m.id) }, h("i", { style: "width:" + pct + "%" })));
+    labelX = Math.max(x1 + 16, x2) + 8;
+  } else {
+    out.push(h("button", { class: "dia" + (done ? " done" : "") + (over ? " over" : ""), type: "button", style: "left:" + cx + "px", title: m.title + "  " + md(m.date), "aria-label": m.title + " の記録を開く", onclick: () => recordModal(m.id) }));
+  }
+  out.push(h("span", { class: "blabel", style: "left:" + labelX + "px" }, md(m.date) + (pct > 0 && pct < 100 ? "  " + pct + "%" : "")));
+  return out;
+}
+function grow(hue, left, cells, cls){
+  return h("div", { class: "grow " + (cls || ""), style: hue == null ? null : "--h:" + hue }, h("div", { class: "gl" }, left), h("div", { class: "gc" }, cells));
+}
+function itemRow(it, g, showGoal){
+  const goal = get(it.goalId);
+  return grow(goal ? goalHue(goal) : 220, leftItem(it.ref, showGoal), it.kind === "ap" ? barAP(it.ref, g) : barMS(it.ref, g), goal ? "" : "neu");
+}
+const sortKey = (it) => (it.from || it.due || "9999") + (it.due || "9999");
+
+function goalHeaderRow(goal, items, g){
+  const p = goalPct(goal);
+  let s = "", e = goal.due || "";
+  items.forEach((it) => { const f = it.from || it.due; if (f && (!s || f < s)) s = f; if (it.due && (!e || it.due > e)) e = it.due; });
+  const cells = [];
+  if (s && e){
+    const x1 = xOf(g, s), x2 = xOf(g, addD(e, 1));
+    cells.push(h("div", { class: "gspan", style: "left:" + x1 + "px;width:" + Math.max(10, x2 - x1) + "px" }, p == null ? null : h("i", { style: "width:" + (p * 100) + "%" })));
+  }
+  if (goal.due) cells.push(h("div", { class: "gflag", style: "left:" + (xOf(g, addD(goal.due, 1)) - 1) + "px" }));
+  return grow(goalHue(goal),
+    [h("button", { class: "gname", type: "button", onclick: () => goalForm(goal) }, goal.name),
+     h("div", { class: "gmeta" }, p == null ? h("span", { class: "muted" }, "APなし") : h("b", {}, pctText(p) + "%"), goal.due ? dueTag(goal.due, p != null && p >= 1) : null)],
+    cells, "ghd");
+}
+function addRow(goalId, hue, g){
+  const cells = g.weeks.map((mon) => h("button", { class: "addcell", type: "button", title: md(mon) + "〜" + md(addD(mon, 6)) + " に予定を追加", "aria-label": md(mon) + "からの週に予定を追加", onclick: () => weekPick(goalId, mon) }, "+"));
+  return grow(hue, "＋ 週をタップして予定を追加", cells, "addrow" + (goalId ? "" : " neu"));
+}
+
+function scheduleView(){
+  const everything = collectItems();
+  const vis = visible(everything);
+  const g = makeGrid(everything);
+  const gantt = h("div", { class: "gantt", style: "--cw:" + (g.weeks.length * g.W) + "px;--wk:" + g.W + "px" });
+  const track = h("div", { class: "gtrack" });
+
+  const segs = [];
+  g.weeks.forEach((mon) => {
+    const d = parse(addD(mon, 3)), key = d.getFullYear() * 12 + d.getMonth();
+    const last = segs[segs.length - 1];
+    if (last && last.key === key) last.n++;
+    else segs.push({ key: key, n: 1, label: (d.getMonth() === 0 || !segs.length ? d.getFullYear() + "年" : "") + (d.getMonth() + 1) + "月" });
+  });
+  const nowMon = mondayOf(today());
+  track.append(h("div", { class: "ghead" },
+    h("div", { class: "grow" }, h("div", { class: "gl" }, "月"), h("div", { class: "gc" }, segs.map((s, i) => h("div", { class: "mcell" + (i % 2 ? " alt" : ""), style: "width:" + (s.n * g.W) + "px;flex:none" }, s.label)))),
+    h("div", { class: "grow" }, h("div", { class: "gl" }, "週(月曜の日付)"), h("div", { class: "gc" }, g.weeks.map((mon) => h("div", { class: "wcell" + (mon === nowMon ? " now" : ""), title: md(mon) + "〜" + md(addD(mon, 6)) }, String(parse(mon).getDate())))))));
+
+  const body = h("div", { class: "gbody", style: "position:relative" });
+  if (ui.mode === "goal"){
+    const goals = all("goal").sort((a, b) => (a.due || "9999").localeCompare(b.due || "9999") || byCreated(a, b));
+    goals.forEach((goal) => {
+      const its = vis.filter((it) => it.goalId === goal.id).sort((a, b) => sortKey(a).localeCompare(sortKey(b)));
+      body.append(goalHeaderRow(goal, its, g));
+      its.forEach((it) => body.append(itemRow(it, g, false)));
+      body.append(addRow(goal.id, goalHue(goal), g));
+    });
+    const others = vis.filter((it) => !it.goalId || !get(it.goalId)).sort((a, b) => sortKey(a).localeCompare(sortKey(b)));
+    if (others.length){
+      body.append(grow(220, [h("button", { class: "gname", type: "button", style: "cursor:default" }, "その他(目標なし)")], null, "ghd neu"));
+      others.forEach((it) => body.append(itemRow(it, g, false)));
+    }
+  } else {
+    const rank = (it) => (it.done ? 1 : 0);
+    vis.slice().sort((a, b) => rank(a) - rank(b) || (a.due || "9999").localeCompare(b.due || "9999") || sortKey(a).localeCompare(sortKey(b)))
+      .forEach((it) => body.append(itemRow(it, g, true)));
+  }
+  if (!vis.length) body.append(h("div", { style: "padding:24px;color:var(--muted)" }, "表示する予定がありません。上のフィルターを見直すか、予定を追加してください。"));
+
+  const tdx = between(g.start, today()) / 7 * g.W + g.W / 14;
+  if (between(g.start, today()) >= 0) body.append(h("div", { class: "todayline", style: "left:calc(var(--lw) + " + tdx + "px)", title: "今日" }));
+  track.append(body);
+  gantt.append(track);
+  return { node: gantt, todayX: tdx };
+}
+
+/* ---------- cards (目標とAP) ---------- */
+const bar = (p) => h("div", { class: "bar", role: "progressbar", "aria-valuemin": "0", "aria-valuemax": "100", "aria-valuenow": String(pctText(p)) }, h("i", { style: "width:" + (p * 100) + "%" }));
+function apRow(a){
+  const p = apPct(a), nx = nextOf(a), memo = lastMemo(a);
+  return h("div", { class: "ap" },
+    h("div", {}, h("div", { class: "name" }, (p >= 1 ? "✓ " : "") + a.name),
+      h("div", { class: "nums" }, h("b", {}, pctText(p) + "%"), dueTag(a.due, p >= 1))),
+    h("div", { class: "btns" },
+      h("button", { class: "btn sm primary", type: "button", onclick: () => recordModal(a.id) }, "記録・履歴"),
+      h("button", { class: "btn sm ghost", type: "button", onclick: () => apForm(a.goalId, a) }, "編集")),
+    bar(p),
+    p >= 1 ? null : (nx ? h("div", { class: "nx" }, h("b", {}, "次"), nx) : h("div", { class: "nx none" }, "次にやること: 未設定")),
+    memo ? h("div", { class: "lm" }, "最新のメモ: " + memo) : null);
+}
+function goalCard(g){
+  const p = goalPct(g), aps = apsOf(g.id);
+  return h("article", { class: "goal", style: "--h:" + goalHue(g) },
+    h("div", { class: "goal-head" },
+      h("div", {}, h("h3", {}, g.name), h("div", { class: "meta" }, dueTag(g.due, p != null && p >= 1), h("span", { class: "muted" }, "AP " + aps.length + "件"))),
+      p == null ? h("div", { class: "big none" }, "APなし") : h("div", { class: "big" }, String(pctText(p)), h("small", {}, "%")),
+      g.note ? h("p", { class: "note" }, g.note) : null),
+    p == null ? null : h("div", { class: "goal-bar" }, bar(p)),
+    h("div", { class: "goal-actions" },
+      h("button", { class: "btn sm primary", type: "button", onclick: () => apForm(g.id, null) }, "+ アクションプラン"),
+      h("button", { class: "btn sm", type: "button", onclick: () => msForm(null, { link: "goal:" + g.id }) }, "+ マイルストーン"),
+      h("button", { class: "btn sm ghost", type: "button", onclick: () => goalForm(g) }, "目標を編集")),
+    aps.length ? h("div", { class: "aps" }, aps.map(apRow)) : h("div", { class: "empty-aps" }, "アクションプランを追加すると、進捗がここに表示されます。"));
+}
+function goalsView(){
+  const goals = all("goal").sort((a, b) => (a.due || "9999").localeCompare(b.due || "9999") || byCreated(a, b));
+  return h("div", {}, goals.map(goalCard), h("button", { class: "btn", type: "button", onclick: () => goalForm() }, "+ 目標を追加"));
+}
+
+/* ---------- summary / tabs ---------- */
+function summary(){
+  const goals = all("goal"), aps = all("ap");
+  const ps = goals.map(goalPct).filter((p) => p != null);
+  const overall = ps.length ? ps.reduce((s, p) => s + p, 0) / ps.length : null;
+  const open = collectItems().filter((it) => !it.done && it.due);
+  const over = open.filter((it) => diffDays(it.due) < 0).length;
+  const next = open.filter((it) => diffDays(it.due) >= 0).sort((a, b) => a.due.localeCompare(b.due))[0];
+  return h("section", { class: "strip", "aria-label": "サマリー" },
+    h("div", {}, h("div", { class: "k" }, "目標の進捗(平均)"), h("div", { class: "v" }, overall == null ? "–" : [String(pctText(overall)), h("small", {}, "%")]), h("div", { class: "sub" }, goals.length + "件の目標")),
+    h("div", {}, h("div", { class: "k" }, "達成したAP"), h("div", { class: "v" }, String(aps.filter((a) => apPct(a) >= 1).length), h("small", {}, " / " + aps.length))),
+    h("div", {}, h("div", { class: "k" }, "期限超過"), h("div", { class: "v", style: over ? "color:var(--bad)" : "" }, String(over), h("small", {}, "件"))),
+    h("div", {}, h("div", { class: "k" }, "いちばん近い期限"),
+      next ? [h("div", { class: "v txt" }, nameOf(next.ref)), h("div", { class: "sub" }, mdw(next.due))]
+        : [h("div", { class: "v txt muted" }, "なし")]));
+}
+const tabName = () => (location.hash === "#goals" ? "goals" : "schedule");
+
+function toolbar(){
+  const tgl = (key, label) => h("label", { class: "tg" }, h("input", { type: "checkbox", checked: ui[key], onchange: (e) => { ui[key] = e.target.checked; saveUi(); render(); } }), label);
+  return h("div", { class: "tools" },
+    h("div", { class: "grp" },
+      h("div", { class: "seg", role: "group", "aria-label": "並べ方" },
+        h("button", { type: "button", "aria-pressed": String(ui.mode === "goal"), onclick: () => { ui.mode = "goal"; saveUi(); render(); } }, "目標別"),
+        h("button", { type: "button", "aria-pressed": String(ui.mode === "due"), onclick: () => { ui.mode = "due"; saveUi(); render(); } }, "期限が近い順")),
+      tgl("showAP", "AP"), tgl("showMS", "マイルストーン"), tgl("hideDone", "完了を隠す")),
+    h("div", { class: "grp" },
+      h("button", { class: "btn sm primary", type: "button", onclick: () => apForm("", null) }, "+ AP"),
+      h("button", { class: "btn sm primary", type: "button", onclick: () => msForm(null) }, "+ マイルストーン"),
+      h("button", { class: "btn sm", type: "button", onclick: () => goalForm() }, "+ 目標"),
+      h("button", { class: "btn sm ghost", type: "button", onclick: periodForm }, "期間")));
+}
+
+let firstGantt = true;
+function render(){
+  $("#today").textContent = (() => { const d = new Date(); return d.getFullYear() + "年" + (d.getMonth() + 1) + "月" + d.getDate() + "日(" + WD[d.getDay()] + ")"; })();
+  const app = $("#app");
+  const old = app.querySelector(".gantt");
+  const keep = old ? { l: old.scrollLeft, t: old.scrollTop } : null;
+  const tab = tabName();
+  const empty = !all("goal").length && !all("milestone").length;
+  const content = [];
+  let sched = null;
+  if (empty){
+    content.push(h("div", { class: "empty" },
+      h("h3", {}, "最初の目標を決めましょう"),
+      h("p", {}, "目標の下にアクションプラン(AP)を置くと、期限と進捗が横線カレンダーに並びます。マイルストーンは目標とは別にも登録できます。"),
+      h("div", { class: "row" },
+        h("button", { class: "btn primary", type: "button", onclick: () => goalForm() }, "目標を追加"),
+        h("button", { class: "btn", type: "button", onclick: () => msForm(null) }, "マイルストーンだけ追加"),
+        h("button", { class: "btn", type: "button", onclick: loadSample }, "サンプルを入れて試す"))));
+  } else if (tab === "goals"){
+    content.push(goalsView());
+  } else {
+    sched = scheduleView();
+    content.push(toolbar(), sched.node,
+      h("p", { class: "gantt-note" }, "赤い縦線が今日です。バーの濃い部分が進捗、黒い小さな線が今日までの予定ペースです。バーや「記録」を押すと、記録と履歴を開けます。「+」の列をタップすると、その週に予定を追加できます。"));
+  }
+  app.replaceChildren(
+    summary(),
+    h("nav", { class: "tabs", "aria-label": "表示切り替え" },
+      h("button", { class: "tab", type: "button", "aria-current": tab === "schedule" ? "page" : null, onclick: () => { location.hash = "schedule"; } }, "スケジュール"),
+      h("button", { class: "tab", type: "button", "aria-current": tab === "goals" ? "page" : null, onclick: () => { location.hash = "goals"; } }, "目標とAP")),
+    ...content);
+  if (sched){
+    const g = app.querySelector(".gantt");
+    if (keep && !firstGantt){ g.scrollLeft = keep.l; g.scrollTop = keep.t; }
+    else { g.scrollLeft = Math.max(0, sched.todayX - 90); firstGantt = false; }
+  } else firstGantt = true;
+}
+window.addEventListener("hashchange", () => { firstGantt = true; render(); });
+window.addEventListener("resize", (() => { let t; return () => { clearTimeout(t); t = setTimeout(render, 200); }; })());
+
+/* ---------- boot ---------- */
+function boot(){
+  try{
+    const raw = localStorage.getItem(KEY);
+    if (raw){
+      const d = JSON.parse(raw);
+      store.items = new Map((d.items || []).filter((x) => x && x.type && x.id).map((x) => { normalize(x); return [x.id, x]; }));
+    }
+    const u = localStorage.getItem(UIKEY);
+    if (u) Object.assign(ui, JSON.parse(u));
+  } catch (e){
+    setBanner("保存済みデータを読み込めませんでした。バックアップがあれば「読み込み」で復元できます。", true);
+  }
+  $("#btnExport").addEventListener("click", exportData);
+  const fin = $("#fileIn");
+  $("#btnImport").addEventListener("click", () => fin.click());
+  fin.addEventListener("change", () => { if (fin.files[0]) importData(fin.files[0]); fin.value = ""; });
+  render();
+}
+boot();
+})();
+</script>
+</body>
+</html>
