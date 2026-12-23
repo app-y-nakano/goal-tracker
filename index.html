@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>目標進捗ノート</title>
-<meta name="claude:search" content="目標ごとのアクションプラン(AP)と、目標を持たない単独のタスクを、横線カレンダー(1週間区切りのガントチャート)に並べて、期限、進捗、次にやることを確認する個人用の管理アプリ。記録にはメモと次にやることを残せる。左上のメニューから、マスターパスワードで暗号化して端末内に保存するパスワード管理ページにも移れる。データはブラウザ内に保存される。">
+<meta name="claude:search" content="目標ごとのアクションプラン(AP)と、目標を持たない単独のタスクを、横線カレンダー(1週間区切りのガントチャート)に並べて、期限、進捗、次にやることを確認する個人用の管理アプリ。記録にはメモと次にやることを残せる。左上のメニューから、マスターパスワードで暗号化して端末内に保存するパスワード管理ページ(端末内に保存、暗号化は任意)にも移れる。データはブラウザ内に保存される。">
 <style>
 /* 設計: 工程表(ガント)が主役。左に「名前・進捗・期限・次にやること」、右に1週間区切りの横線。游ゴシックで余白を広めに取る */
 :root{
@@ -32,6 +32,24 @@ body{background:var(--bg);color:var(--ink);font-family:var(--body);font-size:16p
 h1,h2,h3,b{font-weight:700}
 [hidden]{display:none!important}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+
+.ckb{width:24px;height:24px;flex:none;border:2px solid var(--muted);border-radius:6px;background:var(--surface);padding:0;font-size:16px;line-height:1;font-weight:700;color:var(--accent-ink);cursor:pointer}
+.ckb.on{background:var(--accent);border-color:var(--accent)}
+.li .l1{display:flex;align-items:center;gap:10px}
+.ap .apn{display:flex;gap:10px;align-items:flex-start}
+.ap.isdone .name span{color:var(--muted);text-decoration:line-through}
+.bar2.solid{background:var(--solid)}
+.mdm{position:absolute;top:50%;width:14px;height:14px;margin:-7px 0 0 -7px;transform:rotate(45deg);background:var(--solid);border:0;padding:0;z-index:1;cursor:pointer}
+.mdm.done{opacity:.35}
+.mdm.over{outline:2px solid var(--bad)}
+.cat{font-size:18px;margin:26px 2px 10px;display:flex;align-items:baseline;gap:12px}
+.cat small{font-size:13px;color:var(--muted);font-weight:500}
+.wt{font-size:30px;font-weight:700;line-height:1.1;text-align:right;font-variant-numeric:tabular-nums}
+.wt small{display:block;font-size:12px;font-weight:500;color:var(--muted)}
+.crit{margin:0 22px 8px;font-size:14px}
+.crit summary{cursor:pointer;color:var(--muted);padding:4px 0}
+.critb{white-space:pre-wrap;line-height:1.9;padding:6px 0 4px;overflow-wrap:anywhere}
+.memo-body{padding:0 22px 20px;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.85}
 </style>
 </head>
 <body>
@@ -362,7 +380,8 @@ const md = (s) => { const d = parse(s); return (d.getMonth() + 1) + "/" + d.getD
 const mdw = (s) => md(s) + "(" + WD[parse(s).getDay()] + ")";
 const uid = (p) => p + "_" + ((window.crypto && crypto.randomUUID) ? crypto.randomUUID().slice(0, 12) : Date.now().toString(36) + Math.random().toString(36).slice(2, 8));
 const clamp = (n, a, b) => Math.max(a, Math.min(b, n));
-const route = () => (location.hash === "#passwords" ? "passwords" : location.hash === "#goals" ? "goals" : location.hash === "#calendar" ? "calendar" : "schedule");
+const ROUTES = ["goals", "schedule", "tasks", "calendar", "memo", "passwords"];
+const route = () => { const x = location.hash.slice(1); return ROUTES.indexOf(x) > -1 ? x : "goals"; };
 
 const COLW_D = 40, COLW_M = 34;
 const HUES = [212, 165, 32, 338, 96, 266, 190, 12];
@@ -371,7 +390,7 @@ const DEFAULT_END = "2027-03-31";
 /* ---------- store ---------- */
 const KEY = "goal-tracker-v1", UIKEY = "goal-tracker-ui-v1";
 const store = { items: new Map(), warn: false };
-const ui = { mode: "goal", showAP: true, showTask: true, hideDone: false, calView: "month" };
+const ui = { mode: "goal", hideDone: false, calView: "month" };
 
 function setBanner(text, isErr){
   const b = $("#banner");
@@ -391,6 +410,7 @@ function normalize(x){
       const span = Number(x.target) - Number(x.start);
       x.pct = isFinite(span) && span !== 0 ? clamp(Math.round((Number(x.actual) - Number(x.start)) / span * 100), 0, 100) : 0;
     }
+    x.pct = Number(x.pct) >= 100 ? 100 : 0;
     x.log = (x.log || []).map((l) => {
       if ((l.memo == null || l.memo === "") && l.delta != null) l = Object.assign({}, l, { memo: "実績 " + (l.delta > 0 ? "+" : "") + l.delta + (x.unit || "") });
       return l;
@@ -508,20 +528,24 @@ function openModal(title, body){
 document.addEventListener("keydown", (e) => { if (e.key === "Escape"){ closeModal(); closeMenu(); } });
 
 function openMenu(){
-  const r = route(), home = r !== "passwords";
-  const item = (label, desc, hash, cur) => h("button", { class: "mi", type: "button", "aria-current": cur ? "page" : null,
+  const r = route();
+  const item = (label, desc, hash) => h("button", { class: "mi", type: "button", "aria-current": r === hash ? "page" : null,
     onclick: () => { closeMenu(); if (location.hash !== "#" + hash) location.hash = hash; } },
     h("b", {}, label), h("span", { class: "muted" }, desc));
   const ov = h("div", { class: "menu-ov", onclick: (e) => { if (e.target === ov) closeMenu(); } },
     h("nav", { class: "drawer", "aria-label": "メニュー" },
       h("div", { class: "drawer-h" }, h("b", {}, "メニュー"), h("button", { class: "icon", type: "button", "aria-label": "メニューを閉じる", onclick: closeMenu }, "×")),
-      item("目標進捗ノート", "スケジュール・カレンダー・目標・タスク", r === "goals" || r === "calendar" ? r : "schedule", home),
-      item("パスワード管理", "暗号化してこの端末に保存", "passwords", !home)));
+      item("目標", "目標とアクションプラン・評価基準", "goals"),
+      item("目標の予定", "APの横線カレンダー", "schedule"),
+      item("タスク", "目標とは別のタスク一覧", "tasks"),
+      item("タスクの予定", "月・週のカレンダー", "calendar"),
+      item("メモ帳", "面談や打ち合わせのメモ", "memo"),
+      item("パスワード管理", "この端末に保存(暗号化は任意)", "passwords"),
+      h("button", { class: "mi", type: "button", onclick: () => { closeMenu(); seedGoals(); } }, h("b", {}, "目標を初期入力する"), h("span", { class: "muted" }, "業績評価・能力評価の目標とAPを入れる"))));
   menuRoot.replaceChildren(ov);
   const first = ov.querySelector(".mi");
   if (first) first.focus();
 }
-
 function confirmBox(msg, label, onYes){
   openModal("確認", h("div", { class: "form" },
     h("p", { style: "margin:0;overflow-wrap:anywhere" }, msg),
@@ -594,11 +618,14 @@ function goalForm(g){
   openForm({
     title: g ? "目標を編集" : "目標を追加",
     fields: [
-      { key: "name", label: "目標", required: true, value: g && g.name, placeholder: "例: 資格試験に合格する" },
+      { key: "cat", label: "区分", type: "select", options: [{ value: "業績評価", label: "目標業績評価" }, { value: "能力評価", label: "能力評価" }, { value: "", label: "その他" }], value: g ? (g.cat || "") : "業績評価", half: true },
+      { key: "weight", label: "ウェイト", type: "number", value: g && g.weight != null ? g.weight : "", half: true, placeholder: "例: 40" },
+      { key: "name", label: "目標", required: true, value: g && g.name, placeholder: "例: SPA主要工場の不良率2.61%以内" },
       { key: "due", label: "期日", type: "date", value: g && g.due },
-      { key: "note", label: "メモ", type: "textarea", value: g && g.note, placeholder: "達成の基準など" }
+      { key: "criteria", label: "評価基準", type: "textarea", rows: 5, value: g && g.criteria, placeholder: "評価5: …\n評価4: …" },
+      { key: "note", label: "メモ", type: "textarea", value: g && g.note, placeholder: "補足など" }
     ],
-    onSubmit: (v) => put(Object.assign({}, g || { type: "goal", id: uid("g"), createdAt: Date.now(), hue: HUES[all("goal").length % HUES.length] }, { name: v.name, due: v.due, note: v.note })),
+    onSubmit: (v) => put(Object.assign({}, g || { type: "goal", id: uid("g"), createdAt: Date.now(), hue: HUES[all("goal").length % HUES.length] }, { cat: v.cat, weight: v.weight === "" ? null : v.weight, name: v.name, due: v.due, criteria: v.criteria, note: v.note })),
     onDelete: g ? () => confirmBox("目標「" + g.name + "」と、そのアクションプランをすべて削除します。", "削除する", () => {
       apsOf(g.id).forEach((a) => store.items.delete(a.id));
       remove(g.id);
@@ -620,11 +647,11 @@ function itemForm(kind, goalId, it, preset){
       { key: "name", label: label, required: true, value: it && it.name, placeholder: isAp ? "例: 問題集を解く" : "例: 健康診断を予約する" },
       { key: "from", label: "開始日", type: "date", required: true, half: true, value: it ? it.from : (preset.from || today()) },
       { key: "due", label: "期限", type: "date", required: true, half: true, value: it ? it.due : (preset.due || addD(today(), 14)) }
-    ]).concat(isAp ? [] : [{ key: "note", label: "メモ", type: "textarea", rows: 3, value: it && it.note, placeholder: "補足、参考リンク、条件など" }]).concat(it ? [] : [{ key: "next", label: "次にやること", type: "textarea", rows: 2, placeholder: "最初の一歩(あとから記録で更新できます)" }]),
+    ]).concat(isAp ? [{ key: "rep", label: "くり返し", type: "select", options: [{ value: "", label: "なし" }, { value: "m", label: "毎月(月末ごとに予定を出す)" }], value: it && it.monthly ? "m" : "" }] : [{ key: "note", label: "メモ", type: "textarea", rows: 3, value: it && it.note, placeholder: "補足、参考リンク、条件など" }]).concat(it ? [] : [{ key: "next", label: "次にやること", type: "textarea", rows: 2, placeholder: "最初の一歩(あとから記録で更新できます)" }]),
     validate: (v) => (v.due < v.from ? "期限は開始日より後の日付にしてください。" : null),
     onSubmit: (v) => {
       const base = { name: v.name, from: v.from, due: v.due };
-      if (isAp) base.goalId = v.goalId; else base.note = v.note;
+      if (isAp){ base.goalId = v.goalId; base.monthly = v.rep === "m"; } else base.note = v.note;
       if (!it) put(Object.assign({ type: kind, id: uid(isAp ? "a" : "t"), pct: 0, log: firstEntry(v.next), createdAt: Date.now() }, base));
       else put(Object.assign({}, it, base));
     },
@@ -647,7 +674,7 @@ function recordModal(id, flash){
   const nx = nextOf(it);
   const header = h("div", { class: "cur" },
     h("div", { class: "cur-t" }, nameOf(it)),
-    h("div", { class: "cur-s" }, "いまの進捗 " + pctNum(it) + "%" + (dueOf(it) ? "   期限 " + mdw(dueOf(it)) : "")),
+    h("div", { class: "cur-s" }, (pctNum(it) >= 100 ? "完了" : "未完了") + (dueOf(it) ? "   期限 " + mdw(dueOf(it)) : "")),
     it.note ? h("div", { class: "cur-s", style: "white-space:pre-wrap;overflow-wrap:anywhere" }, "メモ: " + it.note) : null,
     nx ? h("div", { class: "cur-n" }, h("b", {}, "次"), nx) : null,
     flash ? h("div", { class: "flash" }, "記録しました") : null);
@@ -657,7 +684,7 @@ function recordModal(id, flash){
     log.length ? h("ul", { class: "log" }, log.map((l) => h("li", {},
       h("div", { class: "lh" },
         h("span", { class: "dt" }, l.at.replace(/-/g, "/")),
-        l.pct != null ? h("span", { class: "chip" }, l.pct + "%") : null,
+        l.pct >= 100 ? h("span", { class: "chip" }, "完了") : null,
         h("button", { class: "btn ghost sm", type: "button", onclick: () => confirmBox("この記録を削除します。", "削除する", () => {
           const cur = get(id);
           put(Object.assign({}, cur, { log: (cur.log || []).filter((x) => x.id !== l.id) }));
@@ -673,12 +700,11 @@ function recordModal(id, flash){
     footer: footer,
     fields: [
       { key: "at", label: "日付", type: "date", half: true, value: today() },
-      { key: "pct", label: "進捗(%)", type: "number", required: true, half: true, value: pctNum(it), hint: "0〜100" },
+      { key: "state", label: "状態", type: "select", options: [{ value: "0", label: "未完了" }, { value: "1", label: "完了" }], half: true, value: pctNum(it) >= 100 ? "1" : "0" },
       { key: "memo", label: "進捗メモ", type: "textarea", rows: 3, placeholder: "やったこと、気づいたこと" },
       { key: "next", label: "次にやること", type: "textarea", rows: 2, value: nx, hint: "終わっていたら書き換え、なければ空欄", placeholder: "次の一歩" }
     ],
-    validate: (v) => (v.pct < 0 || v.pct > 100 ? "進捗は0〜100で入力してください。" : null),
-    onSubmit: (v) => { addEntry(it, { at: v.at || today(), pct: Math.round(v.pct), memo: v.memo, next: v.next }); recordModal(id, true); }
+    onSubmit: (v) => { addEntry(it, { at: v.at || today(), pct: v.state === "1" ? 100 : 0, memo: v.memo, next: v.next }); recordModal(id, true); }
   });
 }
 
@@ -720,11 +746,9 @@ function loadSample(){
 
 /* ---------- schedule ---------- */
 function collectItems(){
-  const aps = all("ap").map((a) => ({ kind: "ap", id: a.id, goalId: a.goalId, from: a.from || "", due: a.due || "", done: pctNum(a) >= 100, ref: a }));
-  const ts = all("task").map((t) => ({ kind: "task", id: t.id, goalId: "", from: t.from || "", due: t.due || "", done: pctNum(t) >= 100, ref: t }));
-  return aps.concat(ts);
+  return all("ap").map((a) => ({ kind: "ap", id: a.id, goalId: a.goalId, from: a.from || "", due: a.due || "", done: pctNum(a) >= 100, ref: a }));
 }
-const visible = (items) => items.filter((it) => (it.kind === "ap" ? ui.showAP : ui.showTask) && !(ui.hideDone && it.done));
+const visible = (items) => items.filter((it) => !(ui.hideDone && it.done));
 function makeGrid(items){
   const d0 = new Date();
   let s = mondayOf(ymd(new Date(d0.getFullYear(), d0.getMonth(), 1)));
@@ -743,32 +767,44 @@ function makeGrid(items){
 const xOf = (g, d) => between(g.start, d) / 7 * g.W;
 const dot = (goal) => h("span", { class: "dot", style: "--h:" + goalHue(goal) });
 
+function toggleDone(it){ const cur = get(it.id) || it; put(Object.assign({}, cur, { pct: pctNum(cur) >= 100 ? 0 : 100 })); }
+const doneBox = (it) => h("button", { class: "ckb" + (pctNum(it) >= 100 ? " on" : ""), type: "button", role: "checkbox", "aria-checked": String(pctNum(it) >= 100), "aria-label": nameOf(it) + " を完了にする", onclick: () => toggleDone(it) }, pctNum(it) >= 100 ? "✓" : "");
+
 function leftItem(it, showGoal){
-  const isAp = it.type === "ap", pct = pctNum(it), done = pct >= 100, nx = nextOf(it);
+  const isAp = it.type === "ap", done = pctNum(it) >= 100, nx = nextOf(it);
   const goal = isAp ? get(it.goalId) : null;
   return h("div", { class: "li" },
-    h("div", { class: "l1" },
-      h("button", { class: "nm", type: "button", title: nameOf(it), onclick: () => editItem(it) }, (done ? "✓ " : "") + nameOf(it)),
-      h("span", { class: "pc" }, pct + "%")),
-    showGoal ? h("div", { class: "lg" }, goal ? [dot(goal), goal.name] : "タスク(目標なし)") : null,
-    h("div", { class: "l2" }, dueTag(dueOf(it), done),
+    h("div", { class: "l1" }, doneBox(it),
+      h("button", { class: "nm", type: "button", title: nameOf(it), onclick: () => editItem(it) }, nameOf(it))),
+    showGoal ? h("div", { class: "lg" }, goal ? [dot(goal), goal.name] : "タスク") : null,
+    h("div", { class: "l2" }, dueTag(dueOf(it), done), it.monthly ? h("span", { class: "muted" }, "毎月") : null,
       h("button", { class: "btn sm primary", type: "button", onclick: () => recordModal(it.id) }, "記録")),
-    done ? null : (nx ? h("div", { class: "nx", title: nx }, h("b", {}, "次"), nx) : h("div", { class: "nx none" }, "次にやること: 未設定")));
+    done ? null : (nx ? h("div", { class: "nx", title: nx }, h("b", {}, "次"), nx) : null));
+}
+function monthEnds(from, due){
+  const out = [];
+  if (!isDate(from) || !isDate(due)) return out;
+  const a = parse(from), b = parse(due);
+  for (let y = a.getFullYear(), m = a.getMonth(); y < b.getFullYear() || (y === b.getFullYear() && m <= b.getMonth()); m++){
+    if (m > 11){ m = 0; y++; }
+    const d = ymd(new Date(y, m + 1, 0));
+    if (d >= from && d <= due) out.push(d);
+    if (y === b.getFullYear() && m === b.getMonth()) break;
+  }
+  return out;
 }
 function barItem(a, g){
-  const p = apPct(a);
   if (!a.due) return null;
+  const done = pctNum(a) >= 100, over = !done && diffDays(a.due) < 0;
+  if (a.monthly){
+    return monthEnds(a.from, a.due).map((d) => h("button", { class: "mdm" + (done ? " done" : "") + (!done && d < today() ? " over" : ""), type: "button",
+      style: "left:" + (xOf(g, d) + g.W / 14) + "px", title: a.name + "  " + md(d) + "(月末)", "aria-label": a.name + " " + md(d) + " の記録を開く", onclick: () => recordModal(a.id) }));
+  }
   const x1 = xOf(g, a.from), x2 = xOf(g, addD(a.due, 1));
   const w = Math.max(16, x2 - x1);
-  const over = p < 1 && diffDays(a.due) < 0;
-  const kids = [h("i", { style: "width:" + (p * 100) + "%" })];
-  if (p < 1 && diffDays(a.from) <= 0 && diffDays(a.due) >= 0){
-    const total = between(a.from, a.due) + 1;
-    kids.push(h("u", { style: "left:" + ((between(a.from, today()) + 1) / total * 100) + "%", title: "今日までの予定ペース" }));
-  }
   return [
-    h("button", { class: "bar2" + (over ? " over" : "") + (p >= 1 ? " done" : ""), type: "button", style: "left:" + x1 + "px;width:" + w + "px", title: a.name + "  " + md(a.from) + "〜" + md(a.due) + "  " + pctText(p) + "%", "aria-label": a.name + " の記録を開く", onclick: () => recordModal(a.id) }, kids),
-    h("span", { class: "blabel", style: "left:" + (x1 + w + 8) + "px" }, pctText(p) + "%")
+    h("button", { class: "bar2 solid" + (over ? " over" : "") + (done ? " done" : ""), type: "button", style: "left:" + x1 + "px;width:" + w + "px", title: a.name + "  " + md(a.from) + "〜" + md(a.due), "aria-label": a.name + " の記録を開く", onclick: () => recordModal(a.id) }),
+    h("span", { class: "blabel", style: "left:" + (x1 + w + 8) + "px" }, (done ? "✓ " : "") + md(a.due))
   ];
 }
 function grow(hue, left, cells, cls){
@@ -781,18 +817,19 @@ function itemRow(it, g, showGoal){
 const sortKey = (it) => (it.from || it.due || "9999") + (it.due || "9999");
 
 function goalHeaderRow(goal, items, g){
-  const p = goalPct(goal);
+  const aps = apsOf(goal.id), dn = aps.filter((a) => pctNum(a) >= 100).length;
   let s = "", e = goal.due || "";
   items.forEach((it) => { const f = it.from || it.due; if (f && (!s || f < s)) s = f; if (it.due && (!e || it.due > e)) e = it.due; });
   const cells = [];
   if (s && e){
     const x1 = xOf(g, s), x2 = xOf(g, addD(e, 1));
-    cells.push(h("div", { class: "gspan", style: "left:" + x1 + "px;width:" + Math.max(10, x2 - x1) + "px" }, p == null ? null : h("i", { style: "width:" + (p * 100) + "%" })));
+    cells.push(h("div", { class: "gspan", style: "left:" + x1 + "px;width:" + Math.max(10, x2 - x1) + "px" }));
   }
   if (goal.due) cells.push(h("div", { class: "gflag", style: "left:" + (xOf(g, addD(goal.due, 1)) - 1) + "px" }));
   return grow(goalHue(goal),
     [h("button", { class: "gname", type: "button", onclick: () => goalForm(goal) }, goal.name),
-     h("div", { class: "gmeta" }, p == null ? h("span", { class: "muted" }, "APなし") : h("b", {}, pctText(p) + "%"), goal.due ? dueTag(goal.due, p != null && p >= 1) : null)],
+     h("div", { class: "gmeta" }, aps.length ? h("b", {}, "完了 " + dn + "/" + aps.length) : h("span", { class: "muted" }, "APなし"),
+       goal.weight != null && goal.weight !== "" ? h("span", { class: "muted" }, "ウェイト " + goal.weight) : null)],
     cells, "ghd");
 }
 function addRow(goalId, hue, g){
@@ -821,22 +858,18 @@ function scheduleView(){
 
   const body = h("div", { class: "gbody", style: "position:relative" });
   if (ui.mode === "goal"){
-    const goals = all("goal").sort((a, b) => (a.due || "9999").localeCompare(b.due || "9999") || byCreated(a, b));
+    const goals = sortedGoals();
     goals.forEach((goal) => {
       const its = vis.filter((it) => it.kind === "ap" && it.goalId === goal.id).sort((a, b) => sortKey(a).localeCompare(sortKey(b)));
       body.append(goalHeaderRow(goal, its, g));
       its.forEach((it) => body.append(itemRow(it, g, false)));
       body.append(addRow(goal.id, goalHue(goal), g));
     });
-    const tasks = vis.filter((it) => it.kind === "task").sort((a, b) => sortKey(a).localeCompare(sortKey(b)));
-    body.append(grow(220, [h("div", { class: "gname" }, "タスク"), h("div", { class: "gmeta" }, h("span", { class: "muted" }, "目標とは別の予定"))], null, "ghd neu"));
-    tasks.forEach((it) => body.append(itemRow(it, g, false)));
-    body.append(addRow("", 220, g));
   } else {
     const rank = (it) => (it.done ? 1 : 0);
     vis.slice().sort((a, b) => rank(a) - rank(b) || (a.due || "9999").localeCompare(b.due || "9999") || sortKey(a).localeCompare(sortKey(b)))
       .forEach((it) => body.append(itemRow(it, g, true)));
-    if (!vis.length) body.append(h("div", { style: "padding:24px;color:var(--muted)" }, "表示する予定がありません。上のフィルターを見直すか、予定を追加してください。"));
+    if (!vis.length) body.append(h("div", { style: "padding:24px;color:var(--muted)" }, "表示するAPがありません。"));
   }
 
   const tdx = between(g.start, today()) / 7 * g.W + g.W / 14;
@@ -847,60 +880,91 @@ function scheduleView(){
 }
 
 /* ---------- cards (目標・タスク) ---------- */
-const bar = (p) => h("div", { class: "bar", role: "progressbar", "aria-valuemin": "0", "aria-valuemax": "100", "aria-valuenow": String(pctText(p)) }, h("i", { style: "width:" + (p * 100) + "%" }));
+const CATS = [["業績評価", "目標業績評価"], ["能力評価", "能力評価"], ["", "その他の目標"]];
+function sortedGoals(){
+  const rank = (g) => { const i = CATS.findIndex((c) => c[0] === (g.cat || "")); return i < 0 ? 9 : i; };
+  return all("goal").sort((a, b) => rank(a) - rank(b) || byCreated(a, b));
+}
 function apRow(a){
-  const p = apPct(a), nx = nextOf(a), memo = lastMemo(a);
-  return h("div", { class: "ap" },
-    h("div", {}, h("div", { class: "name" }, (p >= 1 ? "✓ " : "") + a.name),
-      h("div", { class: "nums" }, h("b", {}, pctText(p) + "%"), dueTag(a.due, p >= 1))),
+  const done = pctNum(a) >= 100, nx = nextOf(a), memo = lastMemo(a);
+  return h("div", { class: "ap" + (done ? " isdone" : "") },
+    h("div", {}, h("div", { class: "name apn" }, doneBox(a), h("span", {}, a.name)),
+      h("div", { class: "nums" }, dueTag(a.due, done), a.monthly ? h("span", { class: "chip" }, "毎月") : null)),
     h("div", { class: "btns" },
       h("button", { class: "btn sm primary", type: "button", onclick: () => recordModal(a.id) }, "記録・履歴"),
       h("button", { class: "btn sm ghost", type: "button", onclick: () => editItem(a) }, "編集")),
-    bar(p),
-    p >= 1 ? null : (nx ? h("div", { class: "nx" }, h("b", {}, "次"), nx) : h("div", { class: "nx none" }, "次にやること: 未設定")),
+    done ? null : (nx ? h("div", { class: "nx" }, h("b", {}, "次"), nx) : null),
     a.note ? h("div", { class: "lm", style: "white-space:pre-wrap" }, "メモ: " + a.note) : null,
     memo ? h("div", { class: "lm" }, "最新の進捗メモ: " + memo) : null);
 }
 function goalCard(g){
-  const p = goalPct(g), aps = apsOf(g.id);
+  const aps = apsOf(g.id), dn = aps.filter((a) => pctNum(a) >= 100).length;
   return h("article", { class: "goal", style: "--h:" + goalHue(g) },
     h("div", { class: "goal-head" },
-      h("div", {}, h("h3", {}, g.name), h("div", { class: "meta" }, dueTag(g.due, p != null && p >= 1), h("span", { class: "muted" }, "AP " + aps.length + "件"))),
-      p == null ? h("div", { class: "big none" }, "APなし") : h("div", { class: "big" }, String(pctText(p)), h("small", {}, "%")),
+      h("div", {}, h("h3", {}, g.name), h("div", { class: "meta" }, dueTag(g.due, aps.length > 0 && dn === aps.length), h("span", { class: "muted" }, "AP 完了 " + dn + " / " + aps.length))),
+      g.weight != null && g.weight !== "" ? h("div", { class: "wt" }, h("small", {}, "ウェイト"), String(g.weight)) : null,
       g.note ? h("p", { class: "note" }, g.note) : null),
-    p == null ? null : h("div", { class: "goal-bar" }, bar(p)),
+    g.criteria ? h("details", { class: "crit" }, h("summary", {}, "評価基準を見る"), h("div", { class: "critb" }, g.criteria)) : null,
     h("div", { class: "goal-actions" },
       h("button", { class: "btn sm primary", type: "button", onclick: () => apForm(g.id, null) }, "+ アクションプラン"),
       h("button", { class: "btn sm ghost", type: "button", onclick: () => goalForm(g) }, "目標を編集")),
-    aps.length ? h("div", { class: "aps" }, aps.map(apRow)) : h("div", { class: "empty-aps" }, "アクションプランを追加すると、進捗がここに表示されます。"));
-}
-function taskCard(){
-  const ts = all("task").sort((a, b) => (a.due || "9999").localeCompare(b.due || "9999") || byCreated(a, b));
-  return h("article", { class: "goal neu" },
-    h("div", { class: "goal-head" },
-      h("div", {}, h("h3", {}, "タスク"), h("div", { class: "meta" }, h("span", { class: "muted" }, "目標とは別の予定 " + ts.length + "件")))),
-    h("div", { class: "goal-actions" }, h("button", { class: "btn sm primary", type: "button", onclick: () => taskForm(null) }, "+ タスク")),
-    ts.length ? h("div", { class: "aps" }, ts.map(apRow)) : h("div", { class: "empty-aps" }, "目標に関係ない予定は、タスクとして追加できます。"));
+    aps.length ? h("div", { class: "aps" }, aps.map(apRow)) : h("div", { class: "empty-aps" }, "アクションプランを追加すると、ここに並びます。"));
 }
 function goalsView(){
-  const goals = all("goal").sort((a, b) => (a.due || "9999").localeCompare(b.due || "9999") || byCreated(a, b));
-  return h("div", {}, goals.map(goalCard), taskCard(), h("button", { class: "btn", type: "button", onclick: () => goalForm() }, "+ 目標を追加"));
+  const goals = sortedGoals(), out = [];
+  CATS.forEach((c) => {
+    const gs = goals.filter((g) => (g.cat || "") === c[0]);
+    if (!gs.length) return;
+    const tot = gs.reduce((s, g) => s + (Number(g.weight) || 0), 0);
+    out.push(h("h2", { class: "cat" }, c[1], tot ? h("small", {}, "ウェイト合計 " + tot) : null), gs.map(goalCard));
+  });
+  return h("div", {}, out, h("button", { class: "btn", type: "button", onclick: () => goalForm() }, "+ 目標を追加"));
+}
+function tasksView(){
+  const ts = all("task").sort((a, b) => (pctNum(a) >= 100 ? 1 : 0) - (pctNum(b) >= 100 ? 1 : 0) || (a.due || "9999").localeCompare(b.due || "9999") || byCreated(a, b));
+  return h("div", {}, h("article", { class: "goal neu" },
+    h("div", { class: "goal-head" }, h("div", {}, h("h3", {}, "タスク"), h("div", { class: "meta" }, h("span", { class: "muted" }, "目標とは別の予定 " + ts.length + "件")))),
+    h("div", { class: "goal-actions" }, h("button", { class: "btn sm primary", type: "button", onclick: () => taskForm(null) }, "+ タスク")),
+    ts.length ? h("div", { class: "aps" }, ts.map(apRow)) : h("div", { class: "empty-aps" }, "目標に関係ない予定は、タスクとして追加できます。")));
+}
+
+/* ---------- メモ帳 ---------- */
+function memoForm(m){
+  openForm({
+    title: m ? "メモを編集" : "メモを追加",
+    fields: [
+      { key: "at", label: "日付", type: "date", half: true, required: true, value: m ? m.at : today() },
+      { key: "title", label: "タイトル", half: true, value: m && m.title, placeholder: "例: 上長面談" },
+      { key: "body", label: "内容", type: "textarea", rows: 9, required: true, value: m && m.body, placeholder: "話した内容、決まったこと、次にやること" }
+    ],
+    onSubmit: (v) => put(Object.assign({}, m || { type: "memo", id: uid("m"), createdAt: Date.now() }, { at: v.at, title: v.title, body: v.body })),
+    onDelete: m ? () => confirmBox("このメモを削除します。", "削除する", () => remove(m.id)) : null
+  });
+}
+function memoView(){
+  const ms = all("memo").sort((a, b) => (b.at || "").localeCompare(a.at || "") || byCreated(b, a));
+  return h("div", {},
+    h("div", { class: "tools" }, h("div", { class: "grp" }, h("button", { class: "btn sm primary", type: "button", onclick: () => memoForm(null) }, "+ メモ"))),
+    ms.length ? ms.map((m) => h("article", { class: "goal neu memo" },
+      h("div", { class: "goal-head" },
+        h("div", {}, h("h3", {}, m.title || "(タイトルなし)"), h("div", { class: "meta" }, h("span", { class: "muted" }, mdw(m.at)))),
+        h("button", { class: "btn sm ghost", type: "button", onclick: () => memoForm(m) }, "編集")),
+      h("div", { class: "memo-body" }, m.body)))
+      : h("div", { class: "empty" }, h("h3", {}, "メモはまだありません"), h("p", {}, "面談や打ち合わせの内容を、日付つきで残せます。")));
 }
 
 /* ---------- summary / tabs ---------- */
 function summary(){
-  const goals = all("goal"), units = all("ap").concat(all("task"));
-  const ps = goals.map(goalPct).filter((p) => p != null);
-  const overall = ps.length ? ps.reduce((s, p) => s + p, 0) / ps.length : null;
-  const open = collectItems().filter((it) => !it.done && it.due);
-  const over = open.filter((it) => diffDays(it.due) < 0).length;
-  const next = open.filter((it) => diffDays(it.due) >= 0).sort((a, b) => a.due.localeCompare(b.due))[0];
+  const aps = all("ap"), ts = all("task"), dn = (x) => pctNum(x) >= 100;
+  const open = aps.concat(ts).filter((x) => !dn(x) && x.due);
+  const over = open.filter((x) => diffDays(x.due) < 0).length;
+  const next = open.filter((x) => diffDays(x.due) >= 0).sort((a, b) => a.due.localeCompare(b.due))[0];
   return h("section", { class: "strip", "aria-label": "サマリー" },
-    h("div", {}, h("div", { class: "k" }, "目標の進捗(平均)"), h("div", { class: "v" }, overall == null ? "–" : [String(pctText(overall)), h("small", {}, "%")]), h("div", { class: "sub" }, goals.length + "件の目標")),
-    h("div", {}, h("div", { class: "k" }, "達成したAP・タスク"), h("div", { class: "v" }, String(units.filter((a) => apPct(a) >= 1).length), h("small", {}, " / " + units.length))),
+    h("div", {}, h("div", { class: "k" }, "完了したAP"), h("div", { class: "v" }, String(aps.filter(dn).length), h("small", {}, " / " + aps.length))),
+    h("div", {}, h("div", { class: "k" }, "完了したタスク"), h("div", { class: "v" }, String(ts.filter(dn).length), h("small", {}, " / " + ts.length))),
     h("div", {}, h("div", { class: "k" }, "期限超過"), h("div", { class: "v", style: over ? "color:var(--bad)" : "" }, String(over), h("small", {}, "件"))),
     h("div", {}, h("div", { class: "k" }, "いちばん近い期限"),
-      next ? [h("div", { class: "v txt" }, nameOf(next.ref)), h("div", { class: "sub" }, mdw(next.due))]
+      next ? [h("div", { class: "v txt" }, nameOf(next)), h("div", { class: "sub" }, mdw(next.due))]
         : [h("div", { class: "v txt muted" }, "なし")]));
 }
 
@@ -911,17 +975,16 @@ function toolbar(){
       h("div", { class: "seg", role: "group", "aria-label": "並べ方" },
         h("button", { type: "button", "aria-pressed": String(ui.mode === "goal"), onclick: () => { ui.mode = "goal"; saveUi(); render(); } }, "目標別"),
         h("button", { type: "button", "aria-pressed": String(ui.mode === "due"), onclick: () => { ui.mode = "due"; saveUi(); render(); } }, "期限が近い順")),
-      tgl("showAP", "AP"), tgl("showTask", "タスク"), tgl("hideDone", "完了を隠す")),
+      tgl("hideDone", "完了を隠す")),
     h("div", { class: "grp" },
       h("button", { class: "btn sm primary", type: "button", onclick: () => apForm("", null) }, "+ AP"),
-      h("button", { class: "btn sm primary", type: "button", onclick: () => taskForm(null) }, "+ タスク"),
       h("button", { class: "btn sm", type: "button", onclick: () => goalForm() }, "+ 目標"),
       h("button", { class: "btn sm ghost", type: "button", onclick: periodForm }, "期間")));
 }
 
 /* ---------- パスワード管理(マスターパスワードで暗号化) ---------- */
 const VKEY = "goal-tracker-vault-v1";
-const vault = { key: null, entries: [], salt: null, iter: 250000, unlocked: false, q: "", reveal: new Set(), idle: null, hideAt: 0 };
+const vault = { mode: "plain", key: null, entries: [], salt: null, iter: 250000, unlocked: false, q: "", reveal: new Set(), idle: null, hideAt: 0 };
 const hasCrypto = () => !!(window.crypto && crypto.subtle && crypto.getRandomValues);
 const b64 = (buf) => { const a = new Uint8Array(buf); let s = ""; for (let i = 0; i < a.length; i++) s += String.fromCharCode(a[i]); return btoa(s); };
 const unb64 = (s) => { const bin = atob(s); const a = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) a[i] = bin.charCodeAt(i); return a; };
@@ -941,23 +1004,26 @@ async function decryptEntries(key, rec){
 function readVault(){ try{ const r = localStorage.getItem(VKEY); return r ? JSON.parse(r) : null; } catch (e){ return null; } }
 function writeVault(rec){ try{ localStorage.setItem(VKEY, JSON.stringify(rec)); return true; } catch (e){ return false; } }
 async function saveVault(){
+  if (vault.mode === "plain"){
+    if (!writeVault({ v: 2, mode: "plain", entries: vault.entries })) throw new Error("save");
+    return;
+  }
   const enc = await encryptEntries(vault.key, vault.entries);
   if (!writeVault({ v: 1, iter: vault.iter, salt: b64(vault.salt), iv: enc.iv, data: enc.data })) throw new Error("save");
 }
-async function setupVault(pw){
+async function enableEncryption(pw){
   vault.salt = crypto.getRandomValues(new Uint8Array(16));
   vault.iter = 250000;
   vault.key = await deriveKey(pw, vault.salt, vault.iter);
-  vault.entries = [];
+  vault.mode = "enc";
   await saveVault();
-  vault.unlocked = true;
 }
 async function unlockVault(pw){
   const rec = readVault();
   const salt = unb64(rec.salt);
   const key = await deriveKey(pw, salt, rec.iter);
   const entries = await decryptEntries(key, rec);
-  vault.salt = salt; vault.iter = rec.iter; vault.key = key; vault.entries = entries; vault.unlocked = true;
+  vault.salt = salt; vault.iter = rec.iter; vault.key = key; vault.entries = entries; vault.mode = "enc"; vault.unlocked = true;
 }
 function lockVault(){
   vault.key = null; vault.entries = []; vault.unlocked = false; vault.reveal = new Set(); vault.q = "";
@@ -965,7 +1031,7 @@ function lockVault(){
 }
 function touchIdle(){
   clearTimeout(vault.idle);
-  if (!vault.unlocked) return;
+  if (!vault.unlocked || vault.mode !== "enc") return;
   vault.idle = setTimeout(() => {
     lockVault();
     if (route() === "passwords"){ render(); toast("5分操作がなかったので、ロックしました。"); }
@@ -973,7 +1039,7 @@ function touchIdle(){
 }
 ["pointerdown", "keydown"].forEach((ev) => document.addEventListener(ev, () => { if (vault.unlocked) touchIdle(); }, true));
 document.addEventListener("visibilitychange", () => {
-  if (!vault.unlocked) return;
+  if (!vault.unlocked || vault.mode !== "enc") return;
   if (document.hidden) vault.hideAt = Date.now();
   else if (vault.hideAt && Date.now() - vault.hideAt > 60000){ lockVault(); if (route() === "passwords") render(); }
 });
@@ -1026,7 +1092,9 @@ function checkNewPw(v){
 function exportVault(){
   const rec = readVault();
   if (!rec){ toast("書き出す内容がありません。"); return; }
-  download("goal-tracker-passwords-" + today() + ".json", JSON.stringify(rec));
+  const go = () => download("goal-tracker-passwords-" + today() + ".json", JSON.stringify(rec));
+  if (rec.mode === "plain") confirmBox("このバックアップには、パスワードがそのまま入ります。保管に気をつけてください。", "書き出す", go);
+  else go();
 }
 function pickVaultFile(){
   const inp = h("input", { type: "file", accept: "application/json,.json", hidden: true });
@@ -1037,8 +1105,8 @@ function pickVaultFile(){
     r.onload = () => {
       try{
         const rec = JSON.parse(r.result);
-        if (!rec || !rec.salt || !rec.iv || !rec.data || !rec.iter) throw 0;
-        const apply = () => { if (!writeVault(rec)){ toast("保存できませんでした。"); return; } lockVault(); render(); toast("読み込みました。バックアップ時のマスターパスワードでひらいてください。"); };
+        if (!rec || (rec.mode === "plain" ? !Array.isArray(rec.entries) : (!rec.salt || !rec.iv || !rec.data || !rec.iter))) throw 0;
+        const apply = () => { if (!writeVault(rec)){ toast("保存できませんでした。"); return; } lockVault(); render(); toast(rec.mode === "plain" ? "読み込みました。" : "読み込みました。バックアップ時のマスターパスワードでひらいてください。"); };
         if (readVault()) confirmBox("バックアップを読み込みます。いまの保存内容は置き換わります。", "読み込む", apply);
         else apply();
       } catch (e){ toast("このファイルは読み込めません。書き出した暗号化バックアップを選んでください。"); }
@@ -1054,12 +1122,18 @@ function wipeVault(){
   });
 }
 
-function setupView(){
-  return h("section", { class: "vbox" },
-    h("h2", {}, "マスターパスワードを決める"),
-    h("p", { class: "vnote" }, "保存するパスワードは、このマスターパスワードで暗号化して、この端末のブラウザの中にだけ置きます。マスターパスワードそのものは保存されないので、忘れると中身は取り出せません。"),
-    pwForm({ fields: newPwFields, submit: "作成する", onSubmit: async (v) => { const m = checkNewPw(v); if (m) return m; await setupVault(v.pw); render(); return null; } }),
-    h("div", {}, h("button", { class: "btn ghost sm", type: "button", onclick: pickVaultFile }, "暗号化バックアップを読み込む")));
+function enableEncForm(){
+  if (!hasCrypto()){ toast("この環境では暗号化を使えません。"); return; }
+  openModal("マスターパスワードを設定", h("div", { class: "form" },
+    h("p", { class: "vnote", style: "margin:0" }, "設定すると、保存中のパスワードを暗号化します。以後はマスターパスワードでひらきます。忘れると、中身は取り出せません。"),
+    pwForm({ fields: newPwFields, submit: "暗号化する",
+      onSubmit: async (v) => { const m = checkNewPw(v); if (m) return m; await enableEncryption(v.pw); closeModal(); toast("暗号化しました。"); render(); return null; } })));
+}
+function disableEncryption(){
+  confirmBox("暗号化をやめて、マスターパスワードなしで保存します。パスワードがそのまま保存されます。", "やめる", () => {
+    vault.mode = "plain"; vault.key = null;
+    saveVault().then(() => { toast("暗号化をやめました。"); render(); }).catch(() => toast("保存できませんでした。"));
+  });
 }
 function unlockView(){
   return h("section", { class: "vbox" },
@@ -1126,26 +1200,38 @@ function vaultMain(){
   }
   drawList();
   return h("div", { class: "vwrap" },
+    vault.mode === "plain" ? h("div", { class: "banner", style: "margin-bottom:14px" }, "いまは、マスターパスワードなしで、この端末のブラウザの中にだけ保存しています。同じ端末を使う人や、ブラウザの拡張機能からは読める状態です。気になるときは「マスターパスワードを設定して暗号化する」を使ってください。") : null,
     h("div", { class: "vtools" },
       h("input", { class: "vsearch", type: "search", placeholder: "検索(サービス名・ID)", "aria-label": "検索", value: vault.q, oninput: (ev) => { vault.q = ev.target.value; drawList(); } }),
       h("button", { class: "btn primary", type: "button", onclick: () => entryForm(null) }, "+ 追加"),
-      h("button", { class: "btn", type: "button", onclick: () => { lockVault(); render(); } }, "ロック")),
+      vault.mode === "enc" ? h("button", { class: "btn", type: "button", onclick: () => { lockVault(); render(); } }, "ロック") : null),
     h("div", { class: "vsub" },
-      h("button", { class: "btn ghost sm", type: "button", onclick: changeMasterForm }, "マスターパスワードを変更"),
-      h("button", { class: "btn ghost sm", type: "button", onclick: exportVault }, "暗号化バックアップを書き出す"),
+      vault.mode === "enc"
+        ? [h("button", { class: "btn ghost sm", type: "button", onclick: changeMasterForm }, "マスターパスワードを変更"), h("button", { class: "btn ghost sm", type: "button", onclick: disableEncryption }, "暗号化をやめる")]
+        : h("button", { class: "btn ghost sm", type: "button", onclick: enableEncForm }, "マスターパスワードを設定して暗号化する"),
+      h("button", { class: "btn ghost sm", type: "button", onclick: exportVault }, vault.mode === "enc" ? "暗号化バックアップを書き出す" : "バックアップを書き出す"),
       h("button", { class: "btn ghost sm", type: "button", onclick: pickVaultFile }, "バックアップを読み込む"),
       h("button", { class: "btn ghost sm danger", type: "button", onclick: wipeVault }, "すべて削除")),
     list,
-    h("p", { class: "vnote", style: "margin-top:18px" }, "この端末のブラウザの中にだけ、暗号化して保存しています。5分操作しないと自動でロックします。別の端末で使うときは、暗号化バックアップを書き出して読み込んでください。コピーしたパスワードは、使い終わったらクリップボードから消すことをおすすめします。"));
+    h("p", { class: "vnote", style: "margin-top:18px" }, (vault.mode === "enc" ? "この端末のブラウザの中にだけ、暗号化して保存しています。5分操作しないと自動でロックします。" : "") + "別の端末で使うときは、バックアップを書き出して読み込んでください。コピーしたパスワードは、使い終わったらクリップボードから消すことをおすすめします。"));
 }
 function renderVault(){
   const app = $("#app");
-  if (!hasCrypto()){
-    app.replaceChildren(h("div", { class: "empty" }, h("h3", {}, "この環境では使えません"), h("p", {}, "暗号化の機能が見つかりません。https で始まるアドレスで、新しいブラウザから開いてください。")));
-    return;
+  if (!vault.unlocked){
+    const rec = readVault();
+    if (!rec || rec.mode === "plain"){
+      vault.mode = "plain"; vault.entries = (rec && Array.isArray(rec.entries)) ? rec.entries : []; vault.unlocked = true;
+    } else {
+      if (!hasCrypto()){
+        app.replaceChildren(h("div", { class: "empty" }, h("h3", {}, "この環境では使えません"), h("p", {}, "暗号化の機能が見つかりません。https で始まるアドレスで、新しいブラウザから開いてください。")));
+        return;
+      }
+      app.replaceChildren(unlockView());
+      return;
+    }
   }
-  if (vault.unlocked){ app.replaceChildren(vaultMain()); touchIdle(); return; }
-  app.replaceChildren(readVault() ? unlockView() : setupView());
+  app.replaceChildren(vaultMain());
+  touchIdle();
 }
 
 /* ---------- タスクカレンダー(月は最小限、週は詳細) ---------- */
@@ -1208,7 +1294,7 @@ function monthView(tasks){
       const t = sg.t, done = pctNum(t) >= 100, over = !done && diffDays(t.due) < 0, cl = t.from < ws, cr = t.due > we;
       return h("button", { class: "mbar" + (over ? " over" : "") + (done ? " done" : "") + (cl ? " cl" : "") + (cr ? " cr" : ""), type: "button",
         style: "--h:" + hues.get(t.id) + ";grid-row:" + (sg.lane + 2) + ";grid-column:" + (sg.s + 1) + "/" + (sg.e + 2),
-        title: t.name + "  " + md(t.from) + "〜" + md(t.due) + "  " + pctNum(t) + "%", onclick: () => recordModal(t.id) },
+        title: t.name + "  " + md(t.from) + "〜" + md(t.due), onclick: () => recordModal(t.id) },
         h("span", { class: "mt" }, (cl ? "◂ " : "") + t.name), cr ? null : h("span", { class: "mflag", "aria-label": "期限" }, "⚑"));
     });
     return h("div", { class: "mweek" },
@@ -1232,7 +1318,7 @@ function weekView(tasks){
     const overlap = t.from <= we && t.due >= ws;
     const s = Math.max(0, between(ws, t.from)), e = Math.min(6, between(ws, t.due));
     const left = h("div", { class: "wk-left" },
-      h("div", { class: "l1" }, h("button", { class: "nm", type: "button", title: t.name, onclick: () => taskForm(t) }, (done ? "✓ " : "") + t.name), h("span", { class: "pc" }, pctNum(t) + "%")),
+      h("div", { class: "l1" }, doneBox(t), h("button", { class: "nm", type: "button", title: t.name, onclick: () => taskForm(t) }, t.name)),
       h("div", { class: "l2" }, dueTag(t.due, done), h("button", { class: "btn sm primary", type: "button", onclick: () => recordModal(t.id) }, "記録")),
       done ? null : (nx ? h("div", { class: "nx" }, h("b", {}, "次"), nx) : h("div", { class: "nx none" }, "次にやること: 未設定")),
       t.note ? h("div", { class: "wk-note" }, h("b", {}, "メモ"), t.note) : null);
@@ -1240,11 +1326,11 @@ function weekView(tasks){
       const recs = (t.log || []).filter((l) => l.at === d);
       return h("div", { class: "wk-cell" + (d === tdy ? " today" : ""), style: "grid-row:1;grid-column:" + (i + 1) },
         t.due === d ? h("div", { class: "wk-due" + (over ? " over" : "") }, "期限") : null,
-        recs.map((l) => h("div", { class: "rec" }, h("b", {}, (l.pct != null ? l.pct + "%" : "記録")), l.memo ? " " + l.memo : "")));
+        recs.map((l) => h("div", { class: "rec" }, h("b", {}, (l.pct >= 100 ? "完了" : "記録")), l.memo ? " " + l.memo : "")));
     });
     const bar = overlap ? h("button", { class: "wk-bar" + (over ? " over" : "") + (done ? " done" : ""), type: "button", style: "grid-row:1;grid-column:" + (s + 1) + "/" + (e + 2),
       title: t.name + "  " + md(t.from) + "〜" + md(t.due), onclick: () => recordModal(t.id) },
-      h("span", {}, (t.from < ws ? "◂ " : "") + pctNum(t) + "%"), t.due <= we ? h("span", { class: "mflag" }, "⚑") : null) : null;
+      h("span", {}, (t.from < ws ? "◂ " : "") + (done ? "✓ " : "") + t.name), t.due <= we ? h("span", { class: "mflag" }, "⚑") : null) : null;
     return h("div", { class: "wk-row", style: "--h:" + hues.get(t.id) }, left, h("div", { class: "wk-days" }, cells, bar));
   });
   return h("div", { class: "cal wk" }, h("div", { class: "wk-in" }, head, rows.length ? rows : h("div", { style: "padding:24px;color:var(--muted)" }, "この週のタスクはありません。日付の「+」から追加できます。")));
@@ -1254,47 +1340,88 @@ function calendarView(){
   const tasks = calTasks();
   return h("div", {}, calToolbar(), ui.calView === "week" ? weekView(tasks) : monthView(tasks),
     h("p", { class: "gantt-note" }, ui.calView === "week"
-      ? "日付の「+」から、その日にタスクを追加できます。バーや「記録」を押すと、進捗とメモを記録できます。"
-      : "⚑ は期限の日、● は進捗を記録した日です。日付の数字を押すと、その週の詳細が開きます。バーを押すと記録できます。"));
+      ? "日付の「+」から、その日にタスクを追加できます。バーや「記録」を押すと、メモを記録できます。"
+      : "⚑ は期限の日、● は記録した日です。日付の数字を押すと、その週の詳細が開きます。バーを押すと記録できます。"));
+}
+
+
+/* ---------- 初期入力(目標業績評価・能力評価) ---------- */
+function seedData(){
+  const F = "2026-12-21", E = "2027-03-31";
+  const D = [
+    { cat: "業績評価", name: "SPA主要工場の不良率2.61%以内", weight: 40, hue: HUES[0],
+      criteria: "評価5: KPI100%達成 かつ AP75%実行\n評価4: KPI100%達成 または AP75%実行\n評価3: KPI80%達成 または 全AP50%を実行\n評価2: KPI60%達成 または 全AP50%を実行\n評価1: 評価2の規定以下",
+      aps: [["担当工場(Shop-Mate)の不良率を2.61%(19期)から2.2%以下に削減する", E], ["担当工場(良木)の不良率を4.00%(19期)から3.0%以下に削減する", E], ["海外検品に1人で訪問し、申し送り・レポートなどを自身で完遂できる状態にする", E], ["国内外の検品を通じて、月次の工場QC MTGで不良レポートを提出する", E, 1]] },
+    { cat: "業績評価", name: "誤出荷:26%削減(68件→50件以下)", weight: 30, hue: HUES[1],
+      criteria: "評価5: KPI100%達成 かつ AP100%実行\n評価4: KPI80%達成 かつ AP100%実行\n評価3: KPI60%達成\n評価2: KPI40%達成 または AP100%実行\n評価1: 評価2の規定以下",
+      aps: [["関さん主宰の吉桂様との月次MTGに参加し、課題を抽出する", E, 1], ["誤出荷が多い対象商品を選定し、関・吉桂様へ対策を提案して実施する(2件以上)", E]] },
+    { cat: "業績評価", name: "品管業務を一人で遂行できる状態", weight: 30, hue: HUES[2],
+      criteria: "評価5: 全APを期日通り実行 かつ 上長面談にて期待の150%相当評価\n評価4: 全AP実行 かつ 上長面談にて期待の120%相当評価\n評価3: 全AP実行 または 上長面談にて期待の100%相当評価\n評価2: AP80%実行\n評価1: 評価2の規定以下",
+      aps: [["マイルストーンシートを使い、真似ぶシートの上期目標の達成率を100%以上にする", E]] },
+    { cat: "能力評価", name: "家具の素材・構造・特性に関する基礎知識を習得し、品質管理業務に活用できる状態", weight: 50, hue: HUES[3],
+      criteria: "評価5: 全APを期日通り実行 + 能力開発1の貢献あり\n評価4: 全APを期日通り実行\n評価3: 全APを実行\n評価2: AP実行度75%\n評価1: 評価2の規定以下",
+      aps: [["LMSを毎日2講座ずつ受講し、全127講座を修了する(累計:12月末32講座、1月末64講座、2月末96講座)", E], ["インテリアスタイリスト上級講座をすべて確認する", "2026-12-31"], ["インテリアスタイリスト上級に合格する", "2027-01-31"]] },
+    { cat: "能力評価", name: "社外での品質管理に関する知識をインプットし、アウトプットできる状態", weight: 50, hue: HUES[4],
+      criteria: "評価5: 全APを期日通り実行 かつ 上長面談にて期待の150%相当評価\n評価4: 全AP実行 かつ 上長面談にて期待の120%相当評価\n評価3: 全AP実行 または 上長面談にて期待の100%相当評価\n評価2: AP80%実行\n評価1: 評価2の規定以下",
+      aps: [["品質管理業務に関する書籍を3冊読み、業務に活かすためのレポートを関さんまで提出する", E], ["読了した書籍をもとに、自社で実施できる再現性のある仕組みを2件提案する", E]] }
+  ];
+  let n = 0;
+  D.forEach((g) => {
+    const gid = uid("g");
+    store.items.set(gid, { type: "goal", id: gid, cat: g.cat, weight: g.weight, name: g.name, due: E, criteria: g.criteria, note: "", hue: g.hue, createdAt: Date.now() + (n++) });
+    g.aps.forEach((a) => {
+      const id = uid("a");
+      store.items.set(id, { type: "ap", id: id, goalId: gid, name: a[0], from: F, due: a[1], monthly: !!a[2], pct: 0, log: [], createdAt: Date.now() + (n++) });
+    });
+  });
+}
+function seedGoals(){
+  const go = () => {
+    [...store.items.values()].forEach((x) => { if (x.type === "goal" || x.type === "ap" || x.type === "task") store.items.delete(x.id); });
+    seedData(); persist();
+    toast("目標とAPを入れました。");
+    if (location.hash !== "#goals") location.hash = "goals"; else render();
+  };
+  if (all("goal").length || all("ap").length || all("task").length) confirmBox("いまある目標・AP・タスクを消して、業績評価と能力評価の目標とAPを入れます。(メモとパスワードは消えません)", "入れ替える", go);
+  else go();
 }
 
 /* ---------- render ---------- */
 let firstGantt = true;
+const TITLES = { goals: "目標", schedule: "目標の予定", tasks: "タスク", calendar: "タスクの予定", memo: "メモ帳", passwords: "パスワード管理" };
 function render(){
   const r = route();
   $("#today").textContent = (() => { const d = new Date(); return d.getFullYear() + "年" + (d.getMonth() + 1) + "月" + d.getDate() + "日(" + WD[d.getDay()] + ")"; })();
-  $("#pageTitle").textContent = r === "passwords" ? "パスワード管理" : "目標進捗ノート";
+  $("#pageTitle").textContent = TITLES[r];
   $("#btnExport").hidden = $("#btnImport").hidden = r === "passwords";
   if (r === "passwords"){ renderVault(); return; }
   const app = $("#app");
   const old = app.querySelector(".gantt");
   const keep = old ? { l: old.scrollLeft, t: old.scrollTop } : null;
-  const empty = !all("goal").length && !all("task").length;
   const content = [];
   let sched = null;
-  if (empty){
-    content.push(h("div", { class: "empty" },
-      h("h3", {}, "最初の目標を決めましょう"),
-      h("p", {}, "目標の下にアクションプラン(AP)を置くと、期限と進捗が横線カレンダーに並びます。目標に関係ない予定は、タスクとして追加できます。"),
-      h("div", { class: "row" },
-        h("button", { class: "btn primary", type: "button", onclick: () => goalForm() }, "目標を追加"),
-        h("button", { class: "btn", type: "button", onclick: () => taskForm(null) }, "タスクだけ追加"),
-        h("button", { class: "btn", type: "button", onclick: loadSample }, "サンプルを入れて試す"))));
-  } else if (r === "goals"){
-    content.push(goalsView());
-  } else if (r === "calendar"){
-    content.push(calendarView());
-  } else {
-    sched = scheduleView();
-    content.push(toolbar(), sched.node,
-      h("p", { class: "gantt-note" }, "赤い縦線が今日です。バーの濃い部分が進捗、黒い小さな線が今日までの予定ペースです。バーや「記録」を押すと、記録と履歴を開けます。「+」の列をタップすると、その週に予定を追加できます。"));
+  const noGoals = () => h("div", { class: "empty" },
+    h("h3", {}, "まだ目標がありません"),
+    h("p", {}, "目標を作って、その下にアクションプラン(AP)を置きます。"),
+    h("div", { class: "row" },
+      h("button", { class: "btn primary", type: "button", onclick: seedGoals }, "業績評価・能力評価の目標を入れる"),
+      h("button", { class: "btn", type: "button", onclick: () => goalForm() }, "目標を自分で追加")));
+  if (r === "goals") content.push(all("goal").length ? goalsView() : noGoals());
+  else if (r === "schedule"){
+    if (!all("goal").length) content.push(noGoals());
+    else {
+      sched = scheduleView();
+      content.push(toolbar(), sched.node,
+        h("p", { class: "gantt-note" }, "赤い縦線が今日です。棒の右端が期限、◆は毎月(月末)の予定です。棒や「記録」を押すと、記録を開けます。「+」の列をタップすると、その週にAPを追加できます。"));
+    }
   }
+  else if (r === "tasks") content.push(tasksView());
+  else if (r === "calendar") content.push(calendarView());
+  else if (r === "memo") content.push(memoView());
+  const main = r !== "memo";
+  const tab = (label, hash) => h("button", { class: "tab", type: "button", "aria-current": r === hash ? "page" : null, onclick: () => { location.hash = hash; } }, label);
   app.replaceChildren(
-    summary(),
-    h("nav", { class: "tabs", "aria-label": "表示切り替え" },
-      h("button", { class: "tab", type: "button", "aria-current": r === "schedule" ? "page" : null, onclick: () => { location.hash = "schedule"; } }, "スケジュール"),
-      h("button", { class: "tab", type: "button", "aria-current": r === "calendar" ? "page" : null, onclick: () => { location.hash = "calendar"; } }, "タスクカレンダー"),
-      h("button", { class: "tab", type: "button", "aria-current": r === "goals" ? "page" : null, onclick: () => { location.hash = "goals"; } }, "目標とタスク")),
+    ...(main ? [summary(), h("nav", { class: "tabs", "aria-label": "表示切り替え" }, tab("目標", "goals"), tab("目標の予定", "schedule"), tab("タスク", "tasks"), tab("タスクの予定", "calendar"))] : []),
     ...content);
   if (sched){
     const g = app.querySelector(".gantt");
@@ -1321,6 +1448,7 @@ function boot(){
       store.items = new Map((d.items || []).filter((x) => x && x.type && x.id).map((x) => { normalize(x); return [x.id, x]; }));
     }
     migrate();
+    if (!store.items.size && !localStorage.getItem("goal-tracker-seeded")){ seedData(); persist(); try{ localStorage.setItem("goal-tracker-seeded", "1"); } catch (e){} }
     const u = localStorage.getItem(UIKEY);
     if (u) Object.assign(ui, JSON.parse(u));
   } catch (e){
