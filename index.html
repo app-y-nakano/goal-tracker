@@ -4,6 +4,10 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>目標進捗ノート</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<meta name="theme-color" content="#0E6B57">
 <meta name="claude:search" content="目標ごとのアクションプラン(AP)と、目標を持たない単独のタスクを、横線カレンダー(1週間区切りのガントチャート)に並べて、期限、進捗、次にやることを確認する個人用の管理アプリ。記録にはメモと次にやることを残せる。左上のメニューから、マスターパスワードで暗号化して端末内に保存するパスワード管理ページ(端末内に保存、暗号化は任意)にも移れる。データはブラウザ内に保存される。">
 <style>
 /* 設計: 工程表(ガント)が主役。左に「名前・進捗・期限・次にやること」、右に1週間区切りの横線。游ゴシックで余白を広めに取る */
@@ -87,6 +91,42 @@ mark{background:var(--accent-soft);color:inherit;border-radius:3px;padding:0 1px
 .keys{display:grid;gap:10px}
 .krow{display:flex;gap:14px;align-items:center}
 kbd{min-width:84px;text-align:center;border:1px solid var(--line);border-bottom-width:3px;border-radius:6px;padding:2px 8px;font:inherit;font-weight:700;background:var(--surface)}
+
+.pri{border:1px solid var(--line);background:var(--surface);color:var(--muted);border-radius:99px;font-size:12px;font-weight:700;padding:1px 10px;line-height:20px}
+.pri-mid{background:#fff3c4;color:#6b4e00;border-color:#e7c64a}
+.pri-high{background:var(--bad);color:#fff;border-color:var(--bad)}
+.mbar.p-high{box-shadow:inset 5px 0 0 var(--bad)}
+.mbar.p-mid{box-shadow:inset 5px 0 0 #f2c230}
+.mbar.p-high.over,.mbar.p-mid.over{box-shadow:inset 0 0 0 2px var(--bad)}
+.nums .pri{margin-left:4px}
+
+.tsec{margin:0 0 22px}
+.tsec h2{font-size:17px;margin:0 2px 8px;display:flex;gap:10px;align-items:baseline}
+.tsec h2 small{font-size:13px;color:var(--muted);font-weight:500}
+.card-list{background:var(--surface);border:1px solid var(--line);border-radius:12px}
+.trow{display:flex;gap:12px;align-items:center;padding:14px 16px}
+.trow+.trow{border-top:1px dashed var(--line)}
+.trow.isdone .tt{color:var(--muted);text-decoration:line-through}
+.tn{flex:1;min-width:0}
+.tt{font-weight:700;overflow-wrap:anywhere}
+.ts{display:flex;gap:8px;flex-wrap:wrap;align-items:center;font-size:13px;margin-top:2px}
+.tsec.overs h2{color:var(--bad)}
+.alertbar{background:var(--accent-soft);border:1px solid var(--line);border-radius:10px;padding:10px 14px;margin:0 0 16px;font-weight:700}
+.today-d{font-size:20px;font-weight:700}
+.ckb.off{visibility:hidden;display:inline-block}
+.lk{display:flex;gap:10px;align-items:center;padding:12px 14px}
+.lk+.lk{border-top:1px dashed var(--line)}
+.lkm{flex:1;min-width:0;display:grid;gap:2px;color:var(--ink);text-decoration:none}
+.lkm span{font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.lkm:hover b{text-decoration:underline}
+.star{border:0;background:none;font-size:22px;line-height:1;color:var(--muted);padding:2px 4px}
+.star.on{color:#d9a400}
+.rem-root{position:fixed;top:12px;left:50%;transform:translateX(-50%);width:min(440px,calc(100vw - 24px));z-index:80;display:grid;gap:10px}
+.rem{background:var(--surface);border:2px solid var(--accent);border-radius:14px;padding:14px 16px;box-shadow:0 10px 36px rgba(0,0,0,.3)}
+.rem-t{font-size:17px;font-weight:700;margin-bottom:6px;overflow-wrap:anywhere}
+.rem-l{margin:0 0 10px;padding-left:20px;line-height:1.7;overflow-wrap:anywhere}
+.rem-a{display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end}
+.ap a.btn{text-decoration:none;display:inline-flex;align-items:center}
 </style>
 </head>
 <body>
@@ -418,8 +458,8 @@ const md = (s) => { const d = parse(s); return (d.getMonth() + 1) + "/" + d.getD
 const mdw = (s) => md(s) + "(" + WD[parse(s).getDay()] + ")";
 const uid = (p) => p + "_" + ((window.crypto && crypto.randomUUID) ? crypto.randomUUID().slice(0, 12) : Date.now().toString(36) + Math.random().toString(36).slice(2, 8));
 const clamp = (n, a, b) => Math.max(a, Math.min(b, n));
-const ROUTES = ["goals", "schedule", "tasks", "calendar", "memo", "passwords"];
-const route = () => { const x = location.hash.slice(1); return ROUTES.indexOf(x) > -1 ? x : "goals"; };
+const ROUTES = ["today", "goals", "schedule", "tasks", "calendar", "routine", "links", "memo", "passwords"];
+const route = () => { const x = location.hash.slice(1); return ROUTES.indexOf(x) > -1 ? x : "today"; };
 
 const COLW_D = 40, COLW_M = 34;
 const HUES = [212, 165, 32, 338, 96, 266, 190, 12];
@@ -428,7 +468,7 @@ const DEFAULT_END = "2027-03-31";
 /* ---------- store ---------- */
 const KEY = "goal-tracker-v1", UIKEY = "goal-tracker-ui-v1";
 const store = { items: new Map(), warn: false };
-const ui = { mode: "goal", hideDone: false, calView: "month" };
+const ui = { mode: "goal", hideDone: false, calView: "month", showDoneTasks: false, taskSort: "due" };
 
 function setBanner(text, isErr){
   const b = $("#banner");
@@ -444,7 +484,7 @@ function normalize(x){
     if (!isDate(x.from)) x.from = x.createdAt ? ymd(new Date(x.createdAt)) : today();
     if (isDate(x.due) && x.due < x.from) x.from = x.due;
     if (!isDate(x.due)) x.due = "";
-    if (x.type === "task"){ if (isDate(x.due)) x.from = x.due; x.dueTime = x.dueTime || ""; }
+    if (x.type === "task"){ if (isDate(x.due)) x.from = x.due; x.dueTime = x.dueTime || ""; x.pri = x.pri || "low"; }
     if (x.pct == null){
       const span = Number(x.target) - Number(x.start);
       x.pct = isFinite(span) && span !== 0 ? clamp(Math.round((Number(x.actual) - Number(x.start)) / span * 100), 0, 100) : 0;
@@ -455,6 +495,7 @@ function normalize(x){
       return l;
     });
   }
+  if (x.type === "routine"){ x.done = Array.isArray(x.done) ? x.done : []; x.freq = x.freq || "daily"; }
   if (x.type === "milestone"){
     if (x.pct == null) x.pct = x.done ? 100 : 0;
     if (!isDate(x.from)) x.from = "";
@@ -574,7 +615,10 @@ function openMenu(){
   const ov = h("div", { class: "menu-ov", onclick: (e) => { if (e.target === ov) closeMenu(); } },
     h("nav", { class: "drawer", "aria-label": "メニュー" },
       h("div", { class: "drawer-h" }, h("b", {}, "メニュー"), h("button", { class: "icon", type: "button", "aria-label": "メニューを閉じる", onclick: closeMenu }, "×")),
+      item("ルーティン", "毎日・毎週のやること(時刻にお知らせ)", "routine"),
+      item("リンク集", "よく使うURLの保管庫", "links"),
       item("メモ帳", "フォルダ分け・検索つき", "memo"),
+      h("button", { class: "mi", type: "button", onclick: () => { closeMenu(); notifySettings(); } }, h("b", {}, "通知の設定"), h("span", { class: "muted" }, "期限のお知らせの入・切、ブラウザ通知")),
       item("パスワード管理", "この端末に保存(暗号化は任意)", "passwords")));
   menuRoot.replaceChildren(ov);
   const first = ov.querySelector(".mi");
@@ -694,20 +738,23 @@ function itemForm(kind, goalId, it, preset){
     f.push({ key: "from", label: "開始日", type: "date", required: true, half: true, value: it ? it.from : (preset.from || today()) });
     f.push({ key: "due", label: "期限", type: "date", required: true, half: true, quick: "date", value: it ? it.due : (preset.due || addD(today(), 14)) });
     f.push({ key: "rep", label: "くり返し", type: "select", options: [{ value: "", label: "なし" }, { value: "m", label: "毎月(月末ごとに予定を出す)" }], value: it && it.monthly ? "m" : "" });
+    f.push({ key: "url", label: "関連URL(なくてもOK)", type: "url", value: it && it.url, placeholder: "https://docs.google.com/..." });
   } else {
     f.push({ key: "due", label: "期限", type: "date", required: true, quick: "date", value: it ? it.due : (preset.due || today()) });
     f.push({ key: "time", label: "時間(なくてもOK)", type: "time", quick: "time", value: it ? it.dueTime : "" });
+    f.push({ key: "url", label: "関連URL(なくてもOK)", type: "url", value: it && it.url, placeholder: "https://docs.google.com/..." });
+    f.push({ key: "pri", label: "重要度", type: "select", options: [{ value: "high", label: "高" }, { value: "mid", label: "中" }, { value: "low", label: "低(ふつう)" }], value: (it && it.pri) || "low" });
     f.push({ key: "note", label: "メモ", type: "textarea", rows: 3, value: it && it.note, placeholder: "補足、参考リンク、条件など" });
   }
   if (!it) f.push({ key: "next", label: "次にやること", type: "textarea", rows: 2, placeholder: "最初の一歩(あとから記録で更新できます)" });
   openForm({
     title: label + (it ? "を編集" : "を追加"),
     fields: f,
-    validate: (v) => (isAp && v.due < v.from ? "期限は開始日より後の日付にしてください。" : null),
+    validate: (v) => (v.url && !safeUrl(v.url) ? "URLは https:// から始まる形で入力してください。" : (isAp && v.due < v.from ? "期限は開始日より後の日付にしてください。" : null)),
     onSubmit: (v) => {
-      const base = { name: v.name, due: v.due };
+      const base = { name: v.name, due: v.due, url: v.url ? safeUrl(v.url) : "" };
       if (isAp){ base.from = v.from; base.goalId = v.goalId; base.monthly = v.rep === "m"; }
-      else { base.from = v.due; base.dueTime = v.time || ""; base.note = v.note; }
+      else { base.from = v.due; base.dueTime = v.time || ""; base.note = v.note; base.pri = v.pri; }
       if (!it) put(Object.assign({ type: kind, id: uid(isAp ? "a" : "t"), pct: 0, log: firstEntry(v.next), createdAt: Date.now() }, base));
       else put(Object.assign({}, it, base));
     },
@@ -936,6 +983,13 @@ function scheduleView(){
 }
 
 /* ---------- cards (目標・タスク) ---------- */
+const PRI = [["high", "高"], ["mid", "中"], ["low", "低"]];
+const priRank = (t) => { const i = PRI.findIndex((p) => p[0] === (t.pri || "low")); return i < 0 ? 2 : i; };
+function priChip(t){
+  const lab = PRI[priRank(t)][1];
+  return h("button", { class: "pri pri-" + (t.pri || "low"), type: "button", title: "重要度 " + lab + "(押すと変わります)", "aria-label": "重要度 " + lab + "。押すと変わります",
+    onclick: (e) => { e.stopPropagation(); const r = priRank(t), nr = r === 0 ? 2 : r - 1; put(Object.assign({}, get(t.id) || t, { pri: PRI[nr][0] })); } }, "重要度 " + lab);
+}
 const CATS = [["業績評価", "目標業績評価"], ["能力評価", "能力評価"], ["", "その他の目標"]];
 function sortedGoals(){
   const rank = (g) => { const i = CATS.findIndex((c) => c[0] === (g.cat || "")); return i < 0 ? 9 : i; };
@@ -945,10 +999,11 @@ function apRow(a){
   const done = pctNum(a) >= 100, nx = nextOf(a), memo = lastMemo(a);
   return h("div", { class: "ap" + (done ? " isdone" : "") },
     h("div", {}, h("div", { class: "name apn" }, doneBox(a), h("span", {}, a.name)),
-      h("div", { class: "nums" }, dueTag(a.due, done, a.dueTime), a.monthly ? h("span", { class: "chip" }, "毎月") : null)),
+      h("div", { class: "nums" }, dueTag(a.due, done, a.dueTime), a.monthly ? h("span", { class: "chip" }, "毎月") : null, a.type === "task" ? priChip(a) : null)),
     h("div", { class: "btns" },
       h("button", { class: "btn sm primary", type: "button", onclick: () => recordModal(a.id) }, "記録・履歴"),
-      h("button", { class: "btn sm ghost", type: "button", onclick: () => editItem(a) }, "編集")),
+      h("button", { class: "btn sm ghost", type: "button", onclick: () => editItem(a) }, "編集"),
+      a.url && safeUrl(a.url) ? h("a", { class: "btn sm ghost", href: safeUrl(a.url), target: "_blank", rel: "noopener noreferrer" }, "リンクを開く") : null),
     done ? null : (nx ? h("div", { class: "nx" }, h("b", {}, "次"), nx) : null),
     a.note ? h("div", { class: "lm", style: "white-space:pre-wrap" }, "メモ: " + a.note) : null,
     memo ? h("div", { class: "lm" }, "最新の進捗メモ: " + memo) : null);
@@ -977,11 +1032,19 @@ function goalsView(){
   return h("div", {}, out, h("button", { class: "btn", type: "button", onclick: () => goalForm() }, "+ 目標を追加"));
 }
 function tasksView(){
-  const ts = all("task").sort((a, b) => (pctNum(a) >= 100 ? 1 : 0) - (pctNum(b) >= 100 ? 1 : 0) || (a.due || "9999").localeCompare(b.due || "9999") || byCreated(a, b));
-  return h("div", {}, h("article", { class: "goal neu" },
-    h("div", { class: "goal-head" }, h("div", {}, h("h3", {}, "タスク"), h("div", { class: "meta" }, h("span", { class: "muted" }, "目標とは別の予定 " + ts.length + "件")))),
-    h("div", { class: "goal-actions" }, h("button", { class: "btn sm primary", type: "button", onclick: () => taskForm(null) }, "+ タスク")),
-    ts.length ? h("div", { class: "aps" }, ts.map(apRow)) : h("div", { class: "empty-aps" }, "目標に関係ない予定は、タスクとして追加できます。")));
+  const dn = (t) => pctNum(t) >= 100;
+  const allT = all("task"), doneN = allT.filter(dn).length;
+  let ts = ui.showDoneTasks ? allT.slice() : allT.filter((t) => !dn(t));
+  ts.sort((a, b) => (dn(a) ? 1 : 0) - (dn(b) ? 1 : 0) || (ui.taskSort === "pri" ? priRank(a) - priRank(b) : 0) || (a.due || "9999").localeCompare(b.due || "9999") || (a.dueTime || "").localeCompare(b.dueTime || "") || byCreated(a, b));
+  const sortBtn = (k, lab) => h("button", { type: "button", "aria-pressed": String(ui.taskSort === k), onclick: () => { ui.taskSort = k; saveUi(); render(); } }, lab);
+  const tools = h("div", { class: "tools" },
+    h("div", { class: "grp" },
+      h("div", { class: "seg", role: "group", "aria-label": "並べ方" }, sortBtn("due", "期限順"), sortBtn("pri", "重要度順")),
+      h("label", { class: "tg" }, h("input", { type: "checkbox", checked: ui.showDoneTasks, onchange: (e) => { ui.showDoneTasks = e.target.checked; saveUi(); render(); } }), "完了も表示" + (doneN ? "(" + doneN + "件)" : ""))),
+    h("div", { class: "grp" }, h("button", { class: "btn sm primary", type: "button", onclick: () => taskForm(null) }, "+ タスク")));
+  return h("div", {}, tools, h("article", { class: "goal neu" },
+    h("div", { class: "goal-head" }, h("div", {}, h("h3", {}, "タスク"), h("div", { class: "meta" }, h("span", { class: "muted" }, "未完了 " + allT.filter((t) => !dn(t)).length + "件")))),
+    ts.length ? h("div", { class: "aps" }, ts.map(apRow)) : h("div", { class: "empty-aps" }, allT.length ? "未完了のタスクはありません。" : "目標に関係ない予定は、タスクとして追加できます。")));
 }
 
 /* ---------- メモ帳 ---------- */
@@ -1062,7 +1125,7 @@ function memoView(){
 }
 
 /* ---------- 全体検索 ---------- */
-const sq = { q: "", type: "all", state: "all", period: "all", folder: "all" };
+const sq = { q: "", type: "all", state: "all", period: "all", folder: "all", pri: "all" };
 function inPeriod(date, p){
   if (p === "all") return true;
   if (!isDate(date)) return false;
@@ -1076,17 +1139,19 @@ function searchAll(){
   const ws = words(sq.q), out = [];
   if (!ws.length) return out;
   const st = (x) => (pctNum(x) >= 100 ? "done" : "open");
+  const noPri = sq.pri === "all";
   const stOK = (x) => sq.state === "all" || st(x) === sq.state;
-  if (sq.type === "all" || sq.type === "goal") all("goal").forEach((g) => { if (hit([g.name, g.note, g.criteria].join(" "), ws) && inPeriod(g.due, sq.period)) out.push({ kind: "目標", title: g.name, sub: g.due ? "期日 " + mdw(g.due) : "", go: () => { closeModal(); location.hash = "goals"; } }); });
-  if (sq.type === "all" || sq.type === "ap") all("ap").forEach((a) => { if (stOK(a) && hit([a.name, a.note, (a.log || []).map((l) => l.memo + " " + l.next).join(" ")].join(" "), ws) && inPeriod(a.due, sq.period)) out.push({ kind: "AP", title: a.name, sub: (st(a) === "done" ? "完了 " : "") + "期限 " + mdw(a.due), go: () => { closeModal(); recordModal(a.id); } }); });
-  if (sq.type === "all" || sq.type === "task") all("task").forEach((t) => { if (stOK(t) && hit([t.name, t.note, (t.log || []).map((l) => l.memo + " " + l.next).join(" ")].join(" "), ws) && inPeriod(t.due, sq.period)) out.push({ kind: "タスク", title: t.name, sub: (st(t) === "done" ? "完了 " : "") + "期限 " + mdw(t.due) + (t.dueTime ? " " + t.dueTime : ""), go: () => { closeModal(); recordModal(t.id); } }); });
-  if (sq.type === "all" || sq.type === "memo") all("memo").forEach((m) => {
+  if (noPri && (sq.type === "all" || sq.type === "goal")) all("goal").forEach((g) => { if (hit([g.name, g.note, g.criteria].join(" "), ws) && inPeriod(g.due, sq.period)) out.push({ kind: "目標", title: g.name, sub: g.due ? "期日 " + mdw(g.due) : "", go: () => { closeModal(); location.hash = "goals"; } }); });
+  if (noPri && (sq.type === "all" || sq.type === "ap")) all("ap").forEach((a) => { if (stOK(a) && hit([a.name, a.note, (a.log || []).map((l) => l.memo + " " + l.next).join(" ")].join(" "), ws) && inPeriod(a.due, sq.period)) out.push({ kind: "AP", title: a.name, sub: (st(a) === "done" ? "完了 " : "") + "期限 " + mdw(a.due), go: () => { closeModal(); recordModal(a.id); } }); });
+  if (sq.type === "all" || sq.type === "task") all("task").forEach((t) => { if (stOK(t) && (noPri || t.pri === sq.pri) && hit([t.name, t.note, (t.log || []).map((l) => l.memo + " " + l.next).join(" ")].join(" "), ws) && inPeriod(t.due, sq.period)) out.push({ kind: "タスク", title: t.name, sub: (st(t) === "done" ? "完了 " : "") + "期限 " + mdw(t.due) + (t.dueTime ? " " + t.dueTime : ""), go: () => { closeModal(); recordModal(t.id); } }); });
+  if (noPri && (sq.type === "all" || sq.type === "memo")) all("memo").forEach((m) => {
     if (sq.folder !== "all" && (sq.folder === "none" ? get(m.folderId) : m.folderId !== sq.folder)) return;
     if (hit((m.title || "") + " " + (m.body || ""), ws) && inPeriod(m.at, sq.period)) {
       const body = String(m.body || ""), i = Math.max(0, nz(body).indexOf(ws[0]) - 20);
       out.push({ kind: "メモ", title: m.title || "(タイトルなし)", sub: mdw(m.at) + "  " + folderName(m.folderId), snip: body.slice(i, i + 80), go: () => { closeModal(); memoForm(m); } });
     }
   });
+  if (noPri && sq.period === "all" && (sq.type === "all" || sq.type === "link")) all("link").forEach((l) => { if (hit([l.name, l.url, l.cat, l.note].join(" "), ws)) out.push({ kind: "リンク", title: l.name, sub: l.url, go: () => { closeModal(); window.open(safeUrl(l.url), "_blank", "noopener"); } }); });
   return out;
 }
 function openSearch(){
@@ -1095,10 +1160,11 @@ function openSearch(){
   function filters(){
     const mk = (key, opts) => { const g = h("div", { class: "seg", role: "group" }); opts.forEach((o) => g.append(h("button", { type: "button", "aria-pressed": String(sq[key] === o[0]), onclick: () => { sq[key] = o[0]; filters(); draw(); } }, o[1]))); return g; };
     holder.replaceChildren(
-      mk("type", [["all", "すべて"], ["goal", "目標"], ["ap", "AP"], ["task", "タスク"], ["memo", "メモ"]]),
+      mk("type", [["all", "すべて"], ["goal", "目標"], ["ap", "AP"], ["task", "タスク"], ["memo", "メモ"], ["link", "リンク"]]),
       mk("state", [["all", "状態すべて"], ["open", "未完了"], ["done", "完了"]]),
       h("details", { class: "sdet" }, h("summary", {}, "詳細"),
         h("div", { class: "sdetb" }, h("span", { class: "muted" }, "期間"), mk("period", [["all", "すべて"], ["today", "今日"], ["week", "今週"], ["month", "今月"]]),
+          h("span", { class: "muted" }, "重要度(タスクのみ)"), mk("pri", [["all", "すべて"], ["high", "高"], ["mid", "中"], ["low", "低"]]),
           h("span", { class: "muted" }, "メモのフォルダ"),
           h("select", { "aria-label": "メモのフォルダ", onchange: (e) => { sq.folder = e.target.value; draw(); } }, [h("option", { value: "all" }, "すべて"), h("option", { value: "none" }, "未分類")].concat(foldersAll().map((f) => h("option", { value: f.id }, f.name))).map((o) => { if (o.value === sq.folder) o.selected = true; return o; })))));
   }
@@ -1110,7 +1176,7 @@ function openSearch(){
       return;
     }
     if (!items.length){ res.replaceChildren(h("p", { class: "muted" }, "見つかりません。")); return; }
-    const groups = ["目標", "AP", "タスク", "メモ"], nodes = [];
+    const groups = ["目標", "AP", "タスク", "メモ", "リンク"], nodes = [];
     groups.forEach((gname) => {
       const g = items.filter((x) => x.kind === gname);
       if (!g.length) return;
@@ -1137,7 +1203,7 @@ function summary(){
   const next = open.filter((x) => diffDays(x.due) >= 0).sort((a, b) => a.due.localeCompare(b.due))[0];
   return h("section", { class: "strip", "aria-label": "サマリー" },
     h("div", {}, h("div", { class: "k" }, "完了したAP"), h("div", { class: "v" }, String(aps.filter(dn).length), h("small", {}, " / " + aps.length))),
-    h("div", {}, h("div", { class: "k" }, "完了したタスク"), h("div", { class: "v" }, String(ts.filter(dn).length), h("small", {}, " / " + ts.length))),
+    h("div", {}, h("div", { class: "k" }, "未完了のタスク"), h("div", { class: "v" }, String(ts.filter((x) => !dn(x)).length), h("small", {}, "件"))),
     h("div", {}, h("div", { class: "k" }, "期限超過"), h("div", { class: "v", style: over ? "color:var(--bad)" : "" }, String(over), h("small", {}, "件"))),
     h("div", {}, h("div", { class: "k" }, "いちばん近い期限"),
       next ? [h("div", { class: "v txt" }, nameOf(next)), h("div", { class: "sub" }, mdw(next.due))]
@@ -1413,7 +1479,7 @@ function renderVault(){
 /* ---------- タスクカレンダー(月は最小限、週は詳細) ---------- */
 const cal = { cursor: today() };
 function calTasks(){
-  return all("task").filter((t) => isDate(t.due) && isDate(t.from) && !(ui.hideDone && pctNum(t) >= 100)).sort((a, b) => (a.from + a.due).localeCompare(b.from + b.due));
+  return all("task").filter((t) => isDate(t.due) && isDate(t.from) && !(!ui.showDoneTasks && pctNum(t) >= 100)).sort((a, b) => (a.from + a.due).localeCompare(b.from + b.due));
 }
 function taskHues(){
   const m = new Map();
@@ -1442,7 +1508,7 @@ function calToolbar(){
       h("div", { class: "seg", role: "group", "aria-label": "表示" },
         h("button", { type: "button", "aria-pressed": String(ui.calView !== "week"), onclick: setView("month") }, "月"),
         h("button", { type: "button", "aria-pressed": String(ui.calView === "week"), onclick: setView("week") }, "週")),
-      h("label", { class: "tg" }, h("input", { type: "checkbox", checked: ui.hideDone, onchange: (e) => { ui.hideDone = e.target.checked; saveUi(); render(); } }), "完了を隠す"),
+      h("label", { class: "tg" }, h("input", { type: "checkbox", checked: ui.showDoneTasks, onchange: (e) => { ui.showDoneTasks = e.target.checked; saveUi(); render(); } }), "完了も表示"),
       h("button", { class: "btn sm primary", type: "button", onclick: () => taskForm(null, { due: ui.calView === "week" ? mondayOf(cal.cursor) : cal.cursor }) }, "+ タスク")));
 }
 
@@ -1464,7 +1530,7 @@ function monthView(tasks){
   const rows = weeks.map((ws) => {
     const we = addD(ws, 6);
     const segs = tasks.filter((t) => t.due >= ws && t.due <= we).map((t) => ({ t: t, s: between(ws, t.due), e: between(ws, t.due) }));
-    segs.sort((a, b) => a.s - b.s || (a.t.dueTime || "").localeCompare(b.t.dueTime || ""));
+    segs.sort((a, b) => a.s - b.s || priRank(a.t) - priRank(b.t) || (a.t.dueTime || "").localeCompare(b.t.dueTime || ""));
     const ends = [];
     segs.forEach((sg) => { let l = 0; while (ends[l] !== undefined && ends[l] >= sg.s) l++; ends[l] = sg.e; sg.lane = l; });
     const days = [0, 1, 2, 3, 4, 5, 6].map((i) => {
@@ -1475,7 +1541,7 @@ function monthView(tasks){
     });
     const bars = segs.map((sg) => {
       const t = sg.t, done = pctNum(t) >= 100, over = !done && diffDays(t.due) < 0;
-      const bEl = h("button", { class: "mbar" + (over ? " over" : "") + (done ? " done" : ""), type: "button", draggable: "true", ondragstart: dragStart(t.id),
+      const bEl = h("button", { class: "mbar" + (over ? " over" : "") + (done ? " done" : "") + " p-" + (t.pri || "low"), type: "button", draggable: "true", ondragstart: dragStart(t.id),
         style: "--h:" + hues.get(t.id) + ";grid-row:" + (sg.lane + 2) + ";grid-column:" + (sg.s + 1),
         title: (t.dueTime ? t.dueTime + " " : "") + t.name + "  " + md(t.due), onclick: () => recordModal(t.id) },
         h("span", { class: "mt" }, (t.dueTime ? t.dueTime + " " : "") + t.name));
@@ -1507,7 +1573,7 @@ function weekView(tasks){
     const overlap = t.from <= we && t.due >= ws;
     const s = Math.max(0, between(ws, t.from)), e = Math.min(6, between(ws, t.due));
     const left = h("div", { class: "wk-left" },
-      h("div", { class: "l1" }, doneBox(t), h("button", { class: "nm", type: "button", title: t.name, onclick: () => taskForm(t) }, t.name)),
+      h("div", { class: "l1" }, doneBox(t), h("button", { class: "nm", type: "button", title: t.name, onclick: () => taskForm(t) }, t.name), priChip(t)),
       h("div", { class: "l2" }, dueTag(t.due, done, t.dueTime), h("button", { class: "btn sm primary", type: "button", onclick: () => recordModal(t.id) }, "記録")),
       done ? null : (nx ? h("div", { class: "nx" }, h("b", {}, "次"), nx) : h("div", { class: "nx none" }, "次にやること: 未設定")),
       t.note ? h("div", { class: "wk-note" }, h("b", {}, "メモ"), t.note) : null);
@@ -1579,7 +1645,7 @@ function seedGoals(){
 
 /* ---------- render ---------- */
 let firstGantt = true;
-const TITLES = { goals: "目標", schedule: "目標の予定", tasks: "タスク", calendar: "タスクの予定", memo: "メモ帳", passwords: "パスワード管理" };
+const TITLES = { today: "今日", routine: "ルーティン", links: "リンク集", goals: "目標", schedule: "目標の予定", tasks: "タスク", calendar: "タスクの予定", memo: "メモ帳", passwords: "パスワード管理" };
 function render(){
   const r = route();
   $("#today").textContent = (() => { const d = new Date(); return d.getFullYear() + "年" + (d.getMonth() + 1) + "月" + d.getDate() + "日(" + WD[d.getDay()] + ")"; })();
@@ -1610,10 +1676,13 @@ function render(){
   else if (r === "tasks") content.push(tasksView());
   else if (r === "calendar") content.push(calendarView());
   else if (r === "memo") content.push(memoView());
+  else if (r === "today") content.push(todayView());
+  else if (r === "routine") content.push(routineView());
+  else if (r === "links") content.push(linksView());
   const main = true;
   const tab = (label, hash) => h("button", { class: "tab", type: "button", "aria-current": r === hash ? "page" : null, onclick: () => { location.hash = hash; } }, label);
   app.replaceChildren(
-    ...(main ? [...(r === "memo" ? [] : [summary()]), h("nav", { class: "tabs", "aria-label": "表示切り替え" }, tab("目標", "goals"), tab("目標の予定", "schedule"), tab("タスク", "tasks"), tab("タスクの予定", "calendar"))] : []),
+    ...(main ? [...(["goals", "schedule", "tasks", "calendar"].indexOf(r) > -1 ? [summary()] : []), h("nav", { class: "tabs", "aria-label": "表示切り替え" }, tab("今日", "today"), tab("目標", "goals"), tab("目標の予定", "schedule"), tab("タスク", "tasks"), tab("タスクの予定", "calendar"))] : []),
     ...content);
   if (sched){
     const g = app.querySelector(".gantt");
@@ -1631,10 +1700,202 @@ window.addEventListener("hashchange", () => {
 });
 window.addEventListener("resize", (() => { let t; return () => { clearTimeout(t); t = setTimeout(() => { if (route() !== "passwords") render(); }, 200); }; })());
 
+/* ---------- 今日の画面 ---------- */
+function safeUrl(u){ try{ const x = new URL(String(u || "").trim()); return (x.protocol === "https:" || x.protocol === "http:") ? x.href : ""; } catch (e){ return ""; } }
+function todayView(){
+  const t = today(), d3 = addD(t, 3);
+  const dn = (x) => pctNum(x) >= 100;
+  const items = all("task").concat(all("ap")).filter((x) => !dn(x) && isDate(x.due));
+  const rk = (x) => (x.type === "task" ? priRank(x) : 1);
+  const srt = (a, b) => rk(a) - rk(b) || (a.dueTime || "").localeCompare(b.dueTime || "") || a.due.localeCompare(b.due);
+  const over = items.filter((x) => x.due < t).sort(srt), now = items.filter((x) => x.due === t).sort(srt), soon = items.filter((x) => x.due > t && x.due <= d3).sort((a, b) => a.due.localeCompare(b.due) || srt(a, b));
+  const row = (x) => {
+    const goal = x.type === "ap" ? get(x.goalId) : null;
+    return h("div", { class: "trow" }, doneBox(x),
+      h("div", { class: "tn" }, h("div", { class: "tt" }, x.name), h("div", { class: "ts" }, dueTag(x.due, false, x.dueTime), x.type === "ap" ? h("span", { class: "chip" }, "AP") : null, goal ? h("span", { class: "muted" }, goal.name) : null)),
+      x.type === "task" ? priChip(x) : null,
+      h("button", { class: "btn sm", type: "button", onclick: () => recordModal(x.id) }, "記録"));
+  };
+  const sec = (title, list, cls) => list.length ? h("section", { class: "tsec " + (cls || "") }, h("h2", {}, title, h("small", {}, list.length + "件")), h("div", { class: "card-list" }, list.map(row))) : null;
+  const rs = all("routine").filter((r) => routineDue(r, t)).sort((a, b) => (a.time || "99:99").localeCompare(b.time || "99:99"));
+  const rdone = rs.filter((r) => rDone(r, t)).length;
+  const rsec = rs.length ? h("section", { class: "tsec" }, h("h2", {}, "今日のルーティン", h("small", {}, rdone + "/" + rs.length + " 完了")),
+    h("div", { class: "card-list" }, rs.map((r) => h("div", { class: "trow" + (rDone(r, t) ? " isdone" : "") },
+      h("button", { class: "ckb" + (rDone(r, t) ? " on" : ""), type: "button", role: "checkbox", "aria-checked": String(rDone(r, t)), "aria-label": r.name + " を完了にする", onclick: () => toggleRoutine(r, t) }, rDone(r, t) ? "✓" : ""),
+      h("div", { class: "tn" }, h("div", { class: "tt" }, r.name), h("div", { class: "ts" }, h("span", { class: "chip" }, freqLabel(r)), r.time ? h("span", { class: "muted" }, r.time) : null)))))) : null;
+  const empty = !over.length && !now.length && !soon.length && !rs.length;
+  return h("div", {},
+    h("div", { class: "tools" }, h("div", { class: "today-d" }, mdw(t)), h("div", { class: "grp" }, h("button", { class: "btn sm primary", type: "button", onclick: () => taskForm(null) }, "+ タスク"), h("button", { class: "btn sm", type: "button", onclick: () => location.hash = "routine" }, "ルーティン"))),
+    over.length ? h("div", { class: "alertbar" }, "期限が過ぎた未完了が " + over.length + " 件あります") : null,
+    sec("今日が期限", now), sec("期限が近い未完了(3日以内)", soon), sec("期限超過", over, "overs"), rsec,
+    empty ? h("div", { class: "empty" }, h("h3", {}, "今日やることはありません"), h("p", {}, "タスクの期限や、ルーティンがあると、ここに並びます。")) : null);
+}
+
+/* ---------- ルーティン ---------- */
+const FREQ = [["daily", "毎日"], ["weekday", "平日(月〜金)"], ["w1", "毎週 月曜"], ["w2", "毎週 火曜"], ["w3", "毎週 水曜"], ["w4", "毎週 木曜"], ["w5", "毎週 金曜"], ["w6", "毎週 土曜"], ["w0", "毎週 日曜"]];
+const freqLabel = (r) => (FREQ.find((f) => f[0] === r.freq) || FREQ[0])[1];
+function routineDue(r, date){ const d = parse(date).getDay(); if (r.freq === "daily" || !r.freq) return true; if (r.freq === "weekday") return d >= 1 && d <= 5; return r.freq === "w" + d; }
+const rDone = (r, date) => (r.done || []).indexOf(date) > -1;
+function toggleRoutine(r, date){
+  const cur = get(r.id) || r, set = new Set(cur.done || []);
+  if (set.has(date)) set.delete(date); else set.add(date);
+  put(Object.assign({}, cur, { done: [...set].sort().slice(-120) }));
+}
+function routineForm(r){
+  openForm({
+    title: r ? "ルーティンを編集" : "ルーティンを追加",
+    fields: [
+      { key: "name", label: "やること", required: true, value: r && r.name, placeholder: "例: 終礼 / 退勤の準備 / 1日の振り返り" },
+      { key: "freq", label: "くり返し", type: "select", options: FREQ.map((f) => ({ value: f[0], label: f[1] })), value: (r && r.freq) || "daily" },
+      { key: "time", label: "時刻(お知らせを出す時間)", type: "time", quick: "time", value: r ? r.time : "" },
+      { key: "popup", label: "ポップアップ", type: "select", options: [{ value: "1", label: "出す(アプリを開いているとき)" }, { value: "0", label: "出さない" }], value: r && r.popup === false ? "0" : "1" },
+      { key: "note", label: "メモ", type: "textarea", rows: 2, value: r && r.note, placeholder: "ポップアップに一緒に出します" }
+    ],
+    onSubmit: (v) => put(Object.assign({}, r || { type: "routine", id: uid("r"), done: [], createdAt: Date.now() }, { name: v.name, freq: v.freq, time: v.time || "", popup: v.popup === "1", note: v.note })),
+    onDelete: r ? () => confirmBox("ルーティン「" + r.name + "」を削除します。", "削除する", () => remove(r.id)) : null
+  });
+}
+function routineView(){
+  const rs = all("routine").sort((a, b) => (a.time || "99:99").localeCompare(b.time || "99:99") || byCreated(a, b)), t = today();
+  return h("div", {},
+    h("div", { class: "tools" }, h("div", { class: "muted" }, "毎日・毎週のやること。時刻になると、アプリを開いている間にポップアップでお知らせします。"), h("div", { class: "grp" }, h("button", { class: "btn sm primary", type: "button", onclick: () => routineForm(null) }, "+ ルーティン"))),
+    rs.length ? h("article", { class: "goal neu" }, h("div", { class: "aps" }, rs.map((r) => h("div", { class: "ap" },
+      h("div", {}, h("div", { class: "name apn" },
+        routineDue(r, t) ? h("button", { class: "ckb" + (rDone(r, t) ? " on" : ""), type: "button", role: "checkbox", "aria-checked": String(rDone(r, t)), "aria-label": r.name + " を今日完了にする", onclick: () => toggleRoutine(r, t) }, rDone(r, t) ? "✓" : "") : h("span", { class: "ckb off", "aria-hidden": "true" }),
+        h("span", {}, r.name)),
+        h("div", { class: "nums" }, h("span", { class: "chip" }, freqLabel(r)), r.time ? h("span", { class: "due" }, r.time) : h("span", { class: "muted" }, "時刻なし"), h("span", { class: "muted" }, r.popup === false ? "ポップアップなし" : "ポップアップあり"), routineDue(r, t) ? null : h("span", { class: "muted" }, "今日はなし"))),
+      h("div", { class: "btns" }, h("button", { class: "btn sm ghost", type: "button", onclick: () => routineForm(r) }, "編集")),
+      r.note ? h("div", { class: "lm", style: "white-space:pre-wrap" }, r.note) : null))))
+      : h("div", { class: "empty" }, h("h3", {}, "ルーティンはまだありません"), h("p", {}, "「終礼 17:30」「退勤 18:00」のように、時刻つきで作れます。"), h("div", { class: "row" }, h("button", { class: "btn primary", type: "button", onclick: () => routineForm(null) }, "ルーティンを追加"))));
+}
+
+/* ---------- リンク集 ---------- */
+const linkUi = { q: "" };
+function linkForm(l){
+  openForm({
+    title: l ? "リンクを編集" : "リンクを追加",
+    fields: [
+      { key: "name", label: "名前", required: true, value: l && l.name, placeholder: "例: 目標管理シート" },
+      { key: "url", label: "URL", type: "url", required: true, value: l && l.url, placeholder: "https://docs.google.com/..." },
+      { key: "cat", label: "分類", value: l && l.cat, placeholder: "例: スプレッドシート / 社内 / 学習", hint: "同じ分類でまとまります" },
+      { key: "note", label: "メモ", type: "textarea", rows: 2, value: l && l.note }
+    ],
+    validate: (v) => (safeUrl(v.url) ? null : "URLは https:// から始まる形で入力してください。"),
+    onSubmit: (v) => put(Object.assign({}, l || { type: "link", id: uid("k"), star: false, createdAt: Date.now() }, { name: v.name, url: safeUrl(v.url), cat: v.cat, note: v.note })),
+    onDelete: l ? () => confirmBox("リンク「" + l.name + "」を削除します。", "削除する", () => remove(l.id)) : null
+  });
+}
+function linksView(){
+  const list = h("div", {});
+  function draw(){
+    const ws = words(linkUi.q);
+    const ls = all("link").filter((l) => !ws.length || hit([l.name, l.url, l.cat, l.note].join(" "), ws));
+    const row = (l) => h("div", { class: "lk" },
+      h("button", { class: "star" + (l.star ? " on" : ""), type: "button", "aria-pressed": String(!!l.star), "aria-label": "よく使う", title: "よく使うに入れる", onclick: () => put(Object.assign({}, get(l.id) || l, { star: !l.star })) }, l.star ? "★" : "☆"),
+      h("a", { class: "lkm", href: safeUrl(l.url), target: "_blank", rel: "noopener noreferrer" }, h("b", {}, hl(l.name, linkUi.q)), h("span", { class: "muted" }, l.note ? l.note : l.url)),
+      h("button", { class: "btn sm ghost", type: "button", onclick: () => linkForm(l) }, "編集"));
+    const groups = [], star = ls.filter((l) => l.star);
+    if (star.length) groups.push(["★ よく使う", star]);
+    const cats = [...new Set(ls.map((l) => l.cat || ""))].sort((a, b) => (a === "" ? 1 : 0) - (b === "" ? 1 : 0) || a.localeCompare(b));
+    cats.forEach((c) => groups.push([c || "その他", ls.filter((l) => (l.cat || "") === c && !l.star)]));
+    const nodes = groups.filter((g) => g[1].length).map((g) => h("section", { class: "tsec" }, h("h2", {}, g[0], h("small", {}, g[1].length + "件")), h("div", { class: "card-list" }, g[1].map(row))));
+    list.replaceChildren(...(nodes.length ? nodes : [h("div", { class: "empty" }, h("h3", {}, ws.length ? "見つかりません" : "リンクはまだありません"), h("p", {}, "スプレッドシートや社内ページなど、よく開くURLを置いておけます。"))]));
+  }
+  draw();
+  return h("div", {},
+    h("div", { class: "tools" }, h("input", { type: "search", class: "msearch", placeholder: "リンクを検索", "aria-label": "リンクを検索", value: linkUi.q, oninput: (e) => { linkUi.q = e.target.value; draw(); } }), h("button", { class: "btn sm primary", type: "button", onclick: () => linkForm(null) }, "+ リンク")),
+    list);
+}
+
+/* ---------- お知らせ(ポップアップ・通知) ---------- */
+const rem = { snooze: {}, shown: new Set() };
+function remRoot(){ let r = document.getElementById("remRoot"); if (!r){ r = h("div", { id: "remRoot", class: "rem-root" }); document.body.append(r); } return r; }
+function notifyBrowser(title, body){ try{ if ("Notification" in window && Notification.permission === "granted") new Notification(title, { body: body }); } catch (e){} }
+function remPop(key, title, lines, actions){
+  if (rem.shown.has(key)) return;
+  rem.shown.add(key);
+  const close = () => { rem.shown.delete(key); card.remove(); };
+  const card = h("div", { class: "rem", role: "alertdialog", "aria-label": title },
+    h("div", { class: "rem-t" }, title),
+    lines.length ? h("ul", { class: "rem-l" }, lines.map((l) => h("li", {}, l))) : null,
+    h("div", { class: "rem-a" }, actions.concat([{ label: "閉じる" }]).map((a) => h("button", { class: "btn sm" + (a.primary ? " primary" : ""), type: "button", onclick: () => { close(); if (a.fn) a.fn(); } }, a.label))));
+  remRoot().append(card);
+  notifyBrowser(title, lines.join(" / "));
+}
+function loadFired(){ try{ const u = JSON.parse(localStorage.getItem(UIKEY) || "{}"); ui.fired = u.fired || {}; } catch (e){ ui.fired = ui.fired || {}; } }
+function checkReminders(){
+  const now = new Date(), t = today(), hm = pad(now.getHours()) + ":" + pad(now.getMinutes());
+  loadFired();
+  Object.keys(ui.fired).forEach((k) => { if (ui.fired[k] !== t) delete ui.fired[k]; });
+  all("routine").forEach((r) => {
+    if (r.popup === false || !r.time || !routineDue(r, t) || rDone(r, t)) return;
+    const sn = rem.snooze[r.id];
+    if (sn){ if (Date.now() < sn) return; }
+    else if (hm < r.time || ui.fired["r:" + r.id] === t) return;
+    delete rem.snooze[r.id];
+    ui.fired["r:" + r.id] = t; saveUi();
+    remPop("r:" + r.id, r.time + "  " + r.name, r.note ? [r.note] : [], [
+      { label: "完了", primary: true, fn: () => toggleRoutine(r, today()) },
+      { label: "10分後にもう一度", fn: () => { rem.snooze[r.id] = Date.now() + 600000; } }]);
+  });
+  if (ui.notify === false) return;
+  if (ui.fired.dl !== t){
+    const lim = ui.notifyDays >= 1 ? addD(t, 1) : t;
+    const items = all("task").concat(all("ap")).filter((x) => pctNum(x) < 100 && isDate(x.due) && x.due <= lim).sort((a, b) => a.due.localeCompare(b.due) || (a.dueTime || "").localeCompare(b.dueTime || ""));
+    ui.fired.dl = t; saveUi();
+    if (items.length){
+      const tag = (x) => (x.due < t ? "【超過】" : x.due === t ? "【今日】" : "【明日】");
+      const lines = items.slice(0, 8).map((x) => tag(x) + x.name + (x.dueTime && x.due === t ? " " + x.dueTime : "")).concat(items.length > 8 ? ["ほか " + (items.length - 8) + " 件"] : []);
+      remPop("dl", "期限が近い未完了", lines, [{ label: "今日の画面を開く", primary: true, fn: () => { location.hash = "today"; } }]);
+    }
+  }
+  all("task").forEach((tk) => {
+    if (pctNum(tk) >= 100 || tk.due !== t || !tk.dueTime || hm < tk.dueTime || ui.fired["t:" + tk.id] === t) return;
+    ui.fired["t:" + tk.id] = t; saveUi();
+    remPop("t:" + tk.id, "期限の時間です", [tk.dueTime + "  " + tk.name], [{ label: "完了", primary: true, fn: () => toggleDone(tk) }]);
+  });
+}
+function notifySettings(){
+  const perm = ("Notification" in window) ? Notification.permission : "unsupported";
+  const status = h("span", { class: "muted" }, perm === "granted" ? "ブラウザの通知: 許可ずみ" : perm === "denied" ? "ブラウザの通知: 拒否されています(ブラウザの設定で許可してください)" : perm === "unsupported" ? "このブラウザは通知に対応していません" : "ブラウザの通知: まだ許可していません");
+  const btn = perm === "default" ? h("button", { class: "btn sm", type: "button", onclick: () => { Notification.requestPermission().then(() => { closeModal(); notifySettings(); }); } }, "ブラウザの通知を許可する") : null;
+  openForm({
+    title: "通知の設定",
+    submit: "保存",
+    fields: [
+      { key: "notify", label: "期限のお知らせ(未完了のみ)", type: "select", options: [{ value: "1", label: "出す" }, { value: "0", label: "出さない" }], value: ui.notify === false ? "0" : "1" },
+      { key: "days", label: "いつから出すか", type: "select", options: [{ value: "0", label: "当日から" }, { value: "1", label: "前日から" }], value: String(ui.notifyDays >= 1 ? 1 : 0) }
+    ],
+    footer: h("div", { class: "form", style: "margin-top:14px" }, h("p", { class: "muted", style: "margin:0" }, "お知らせは、アプリを開いている間に出ます。閉じていると出ません。ルーティンの時刻のお知らせは、ルーティンごとに入・切を選べます。"), status, btn),
+    onSubmit: (v) => { ui.notify = v.notify === "1"; ui.notifyDays = Number(v.days); saveUi(); toast("通知の設定を保存しました。"); }
+  });
+}
+
+/* ---------- 複数タブ・ホーム画面 ---------- */
+function initSync(){
+  window.addEventListener("storage", (e) => {
+    if (e.key !== KEY || !e.newValue) return;
+    try{
+      const d = JSON.parse(e.newValue);
+      store.items = new Map((d.items || []).filter((x) => x && x.type && x.id).map((x) => { normalize(x); return [x.id, x]; }));
+      if (route() !== "passwords") render();
+    } catch (err){}
+  });
+  try{
+    const bc = new BroadcastChannel("goal-tracker");
+    bc.onmessage = (m) => {
+      if (m.data === "hello") bc.postMessage("here");
+      else if (m.data === "here") setBanner("このアプリは、別のタブ(または窓)でも開いています。データは自動でそろえますが、使うのは1つにすると安全です。", false);
+    };
+    bc.postMessage("hello");
+  } catch (e){}
+  if ("serviceWorker" in navigator && /^https?:$/.test(location.protocol)) navigator.serviceWorker.register("sw.js").catch(() => {});
+}
+
 /* ---------- キーボードショートカット ---------- */
 function overlayOpen(){ return modalRoot.children.length > 0 || menuRoot.children.length > 0; }
 function helpModal(){
-  const rows = [["Ctrl を2回", "新規メモ"], ["/", "検索"], ["T", "タスクを追加"], ["1〜4", "目標 / 目標の予定 / タスク / タスクの予定"], ["Esc", "閉じる"], ["?", "この一覧"]];
+  const rows = [["Ctrl を2回", "新規メモ"], ["/", "検索"], ["T", "タスクを追加"], ["1〜5", "今日 / 目標 / 目標の予定 / タスク / タスクの予定"], ["R", "ルーティン"], ["Esc", "閉じる"], ["?", "この一覧"]];
   openModal("キーボードショートカット", h("div", { class: "keys" }, rows.map((r) => h("div", { class: "krow" }, h("kbd", {}, r[0]), h("span", {}, r[1])))));
 }
 function initKeys(){
@@ -1658,7 +1919,8 @@ function initKeys(){
     if (k === "/"){ e.preventDefault(); openSearch(); }
     else if (k === "t" || k === "T"){ e.preventDefault(); taskForm(null); }
     else if (k === "?"){ helpModal(); }
-    else if (k >= "1" && k <= "4"){ location.hash = ["goals", "schedule", "tasks", "calendar"][Number(k) - 1]; }
+    else if (k === "r" || k === "R"){ location.hash = "routine"; }
+    else if (k >= "1" && k <= "5"){ location.hash = ["today", "goals", "schedule", "tasks", "calendar"][Number(k) - 1]; }
   });
 }
 
@@ -1682,6 +1944,8 @@ function boot(){
   const fab = h("button", { class: "fab", id: "fab", type: "button", "aria-label": "メモを書く", title: "メモを書く", onclick: () => memoForm(null) }, "✎");
   document.body.append(fab);
   initKeys();
+  initSync();
+  setTimeout(() => { checkReminders(); setInterval(checkReminders, 30000); }, 1200);
   $("#btnExport").addEventListener("click", exportData);
   const fin = $("#fileIn");
   $("#btnImport").addEventListener("click", () => fin.click());
