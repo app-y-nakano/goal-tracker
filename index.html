@@ -50,6 +50,43 @@ h1,h2,h3,b{font-weight:700}
 .crit summary{cursor:pointer;color:var(--muted);padding:4px 0}
 .critb{white-space:pre-wrap;line-height:1.9;padding:6px 0 4px;overflow-wrap:anywhere}
 .memo-body{padding:0 22px 20px;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.85}
+
+.qd{display:grid;gap:8px}
+.quick{display:flex;gap:6px;flex-wrap:wrap}
+.quick button{border:1px solid var(--line);background:var(--surface);border-radius:99px;padding:5px 12px;font-size:13px;font-weight:700;color:var(--ink)}
+.dropt{background:var(--accent-soft)!important}
+.drawer{overflow-y:auto}
+.mfg{pointer-events:none}
+.mfg>*{pointer-events:auto}
+.mday{pointer-events:none}
+.mday .dn{pointer-events:none;display:inline-flex;align-items:center;justify-content:center;min-width:28px;height:28px;border-radius:50%;font-size:14px;font-weight:700;background:none}
+.mday .rdot{pointer-events:auto}
+.mday.today .dn{background:var(--accent);color:var(--accent-ink)}
+.mcellbg{cursor:copy}
+@media (hover:hover){.mcellbg:hover{background:var(--accent-soft)}}
+.mbar[draggable="true"],.wk-bar[draggable="true"],.memo[draggable="true"]{cursor:grab}
+.fab{position:fixed;right:max(18px,env(safe-area-inset-right));bottom:max(18px,env(safe-area-inset-bottom));width:56px;height:56px;border-radius:50%;background:var(--accent);color:var(--accent-ink);border:0;font-size:26px;line-height:1;box-shadow:0 4px 16px rgba(0,0,0,.28);z-index:30}
+.fab[hidden]{display:none}
+.folders{display:flex;gap:8px;flex-wrap:wrap;margin:0 0 14px}
+.fchip{border:1px solid var(--line);background:var(--surface);border-radius:99px;padding:6px 14px;font-size:14px;font-weight:700;color:var(--ink)}
+.fchip small{margin-left:6px;color:var(--muted);font-weight:500}
+.fchip[aria-pressed="true"]{background:var(--accent);color:var(--accent-ink);border-color:var(--accent)}
+.fchip[aria-pressed="true"] small{color:inherit}
+.fchip.add{border-style:dashed;color:var(--muted)}
+.msearch{font:inherit;font-size:16px;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:10px 12px;flex:1;min-width:0;width:100%}
+.tools .msearch{flex:1 1 220px;width:auto}
+.sfilters{display:grid;gap:10px}
+.sdet summary{cursor:pointer;color:var(--muted);font-size:14px}
+.sdetb{display:grid;gap:8px;padding:8px 0}
+.sres{display:grid;gap:6px}
+.sgh{font-weight:700;margin-top:10px;display:flex;gap:8px;align-items:baseline}
+.sgh small{color:var(--muted);font-weight:500}
+.sitem{display:grid;gap:2px;text-align:left;border:1px solid var(--line);background:var(--surface);border-radius:10px;padding:10px 12px;font:inherit;color:var(--ink)}
+.sitem .snip{font-size:13px;color:var(--muted);overflow-wrap:anywhere}
+mark{background:var(--accent-soft);color:inherit;border-radius:3px;padding:0 1px}
+.keys{display:grid;gap:10px}
+.krow{display:flex;gap:14px;align-items:center}
+kbd{min-width:84px;text-align:center;border:1px solid var(--line);border-bottom-width:3px;border-radius:6px;padding:2px 8px;font:inherit;font-weight:700;background:var(--surface)}
 </style>
 </head>
 <body>
@@ -90,6 +127,7 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
     </div>
     <div class="top-r">
       <div class="date" id="today"></div>
+      <button class="btn sm" type="button" id="btnSearch" aria-label="検索">検索</button>
       <button class="btn sm" type="button" id="btnExport">書き出し</button>
       <button class="btn sm" type="button" id="btnImport">読み込み</button>
       <input type="file" id="fileIn" accept="application/json,.json" hidden>
@@ -406,6 +444,7 @@ function normalize(x){
     if (!isDate(x.from)) x.from = x.createdAt ? ymd(new Date(x.createdAt)) : today();
     if (isDate(x.due) && x.due < x.from) x.from = x.due;
     if (!isDate(x.due)) x.due = "";
+    if (x.type === "task"){ if (isDate(x.due)) x.from = x.due; x.dueTime = x.dueTime || ""; }
     if (x.pct == null){
       const span = Number(x.target) - Number(x.start);
       x.pct = isFinite(span) && span !== 0 ? clamp(Math.round((Number(x.actual) - Number(x.start)) / span * 100), 0, 100) : 0;
@@ -501,10 +540,10 @@ const dueOf = (it) => it.due || "";
 const nextOf = (it) => { const l = it.log || []; return l.length ? (l[l.length - 1].next || "") : ""; };
 const lastMemo = (it) => { const l = (it.log || []).filter((x) => x.memo); return l.length ? l[l.length - 1].memo : ""; };
 
-function dueTag(date, done){
+function dueTag(date, done, time){
   if (!date) return h("span", { class: "due" }, "期限 未設定");
   const over = !done && diffDays(date) < 0;
-  return h("span", { class: "due" + (over ? " over" : "") }, "期限 " + mdw(date));
+  return h("span", { class: "due" + (over ? " over" : "") }, "期限 " + mdw(date) + (time ? " " + time : ""));
 }
 
 /* ---------- modal / menu ---------- */
@@ -535,13 +574,8 @@ function openMenu(){
   const ov = h("div", { class: "menu-ov", onclick: (e) => { if (e.target === ov) closeMenu(); } },
     h("nav", { class: "drawer", "aria-label": "メニュー" },
       h("div", { class: "drawer-h" }, h("b", {}, "メニュー"), h("button", { class: "icon", type: "button", "aria-label": "メニューを閉じる", onclick: closeMenu }, "×")),
-      item("目標", "目標とアクションプラン・評価基準", "goals"),
-      item("目標の予定", "APの横線カレンダー", "schedule"),
-      item("タスク", "目標とは別のタスク一覧", "tasks"),
-      item("タスクの予定", "月・週のカレンダー", "calendar"),
-      item("メモ帳", "面談や打ち合わせのメモ", "memo"),
-      item("パスワード管理", "この端末に保存(暗号化は任意)", "passwords"),
-      h("button", { class: "mi", type: "button", onclick: () => { closeMenu(); seedGoals(); } }, h("b", {}, "目標を初期入力する"), h("span", { class: "muted" }, "業績評価・能力評価の目標とAPを入れる"))));
+      item("メモ帳", "フォルダ分け・検索つき", "memo"),
+      item("パスワード管理", "この端末に保存(暗号化は任意)", "passwords")));
   menuRoot.replaceChildren(ov);
   const first = ov.querySelector(".mi");
   if (first) first.focus();
@@ -555,6 +589,17 @@ function confirmBox(msg, label, onYes){
 }
 
 /* fields: {key,label,type,value,required,options,hint,half,placeholder,rows} */
+function quickChips(kind, input){
+  const set = (v) => () => { input.value = v; };
+  const d0 = new Date();
+  if (kind === "time") return h("div", { class: "quick" }, h("button", { type: "button", onclick: set("") }, "時間なし"), h("button", { type: "button", onclick: set("09:00") }, "9:00"), h("button", { type: "button", onclick: set("12:00") }, "12:00"), h("button", { type: "button", onclick: set("17:00") }, "17:00"));
+  const eom = ymd(new Date(d0.getFullYear(), d0.getMonth() + 1, 0));
+  return h("div", { class: "quick" },
+    h("button", { type: "button", onclick: set(today()) }, "今日"),
+    h("button", { type: "button", onclick: set(addD(today(), 1)) }, "明日"),
+    h("button", { type: "button", onclick: set(addD(today(), 7)) }, "来週"),
+    h("button", { type: "button", onclick: set(eom) }, "月末"));
+}
 function openForm(o){
   const refs = {};
   const err = h("div", { class: "err", role: "alert" });
@@ -577,11 +622,12 @@ function openForm(o){
     if (fd.placeholder) input.setAttribute("placeholder", fd.placeholder);
     refs[fd.key] = input;
     const lab = h("label", { for: "f-" + fd.key }, fd.label + (fd.required ? " *" : ""), fd.hint ? h("span", { class: "hint" }, fd.hint) : null, input);
+    const node = fd.quick ? h("div", { class: "qd" }, lab, quickChips(fd.quick, input)) : lab;
     if (fd.half){
       if (!row){ row = h("div", { class: "grid2" }); form.append(row); }
-      row.append(lab);
+      row.append(node);
       if (row.children.length === 2) row = null;
-    } else { row = null; form.append(lab); }
+    } else { row = null; form.append(node); }
   });
   form.append(err);
   form.append(h("div", { class: "actions" },
@@ -641,17 +687,27 @@ function itemForm(kind, goalId, it, preset){
   if (isAp && !all("goal").length){ toast("先に目標を作ると、その下にアクションプランを追加できます。"); goalForm(); return; }
   preset = preset || {};
   const label = isAp ? "アクションプラン" : "タスク";
+  const f = [];
+  if (isAp) f.push({ key: "goalId", label: "目標", type: "select", options: goalOptions(), value: (it && it.goalId) || goalId || all("goal").sort(byCreated)[0].id });
+  f.push({ key: "name", label: label, required: true, value: it && it.name, placeholder: isAp ? "例: 問題集を解く" : "例: 健康診断を予約する" });
+  if (isAp){
+    f.push({ key: "from", label: "開始日", type: "date", required: true, half: true, value: it ? it.from : (preset.from || today()) });
+    f.push({ key: "due", label: "期限", type: "date", required: true, half: true, quick: "date", value: it ? it.due : (preset.due || addD(today(), 14)) });
+    f.push({ key: "rep", label: "くり返し", type: "select", options: [{ value: "", label: "なし" }, { value: "m", label: "毎月(月末ごとに予定を出す)" }], value: it && it.monthly ? "m" : "" });
+  } else {
+    f.push({ key: "due", label: "期限", type: "date", required: true, quick: "date", value: it ? it.due : (preset.due || today()) });
+    f.push({ key: "time", label: "時間(なくてもOK)", type: "time", quick: "time", value: it ? it.dueTime : "" });
+    f.push({ key: "note", label: "メモ", type: "textarea", rows: 3, value: it && it.note, placeholder: "補足、参考リンク、条件など" });
+  }
+  if (!it) f.push({ key: "next", label: "次にやること", type: "textarea", rows: 2, placeholder: "最初の一歩(あとから記録で更新できます)" });
   openForm({
     title: label + (it ? "を編集" : "を追加"),
-    fields: (isAp ? [{ key: "goalId", label: "目標", type: "select", options: goalOptions(), value: (it && it.goalId) || goalId || all("goal").sort(byCreated)[0].id }] : []).concat([
-      { key: "name", label: label, required: true, value: it && it.name, placeholder: isAp ? "例: 問題集を解く" : "例: 健康診断を予約する" },
-      { key: "from", label: "開始日", type: "date", required: true, half: true, value: it ? it.from : (preset.from || today()) },
-      { key: "due", label: "期限", type: "date", required: true, half: true, value: it ? it.due : (preset.due || addD(today(), 14)) }
-    ]).concat(isAp ? [{ key: "rep", label: "くり返し", type: "select", options: [{ value: "", label: "なし" }, { value: "m", label: "毎月(月末ごとに予定を出す)" }], value: it && it.monthly ? "m" : "" }] : [{ key: "note", label: "メモ", type: "textarea", rows: 3, value: it && it.note, placeholder: "補足、参考リンク、条件など" }]).concat(it ? [] : [{ key: "next", label: "次にやること", type: "textarea", rows: 2, placeholder: "最初の一歩(あとから記録で更新できます)" }]),
-    validate: (v) => (v.due < v.from ? "期限は開始日より後の日付にしてください。" : null),
+    fields: f,
+    validate: (v) => (isAp && v.due < v.from ? "期限は開始日より後の日付にしてください。" : null),
     onSubmit: (v) => {
-      const base = { name: v.name, from: v.from, due: v.due };
-      if (isAp){ base.goalId = v.goalId; base.monthly = v.rep === "m"; } else base.note = v.note;
+      const base = { name: v.name, due: v.due };
+      if (isAp){ base.from = v.from; base.goalId = v.goalId; base.monthly = v.rep === "m"; }
+      else { base.from = v.due; base.dueTime = v.time || ""; base.note = v.note; }
       if (!it) put(Object.assign({ type: kind, id: uid(isAp ? "a" : "t"), pct: 0, log: firstEntry(v.next), createdAt: Date.now() }, base));
       else put(Object.assign({}, it, base));
     },
@@ -777,7 +833,7 @@ function leftItem(it, showGoal){
     h("div", { class: "l1" }, doneBox(it),
       h("button", { class: "nm", type: "button", title: nameOf(it), onclick: () => editItem(it) }, nameOf(it))),
     showGoal ? h("div", { class: "lg" }, goal ? [dot(goal), goal.name] : "タスク") : null,
-    h("div", { class: "l2" }, dueTag(dueOf(it), done), it.monthly ? h("span", { class: "muted" }, "毎月") : null,
+    h("div", { class: "l2" }, dueTag(dueOf(it), done, it.dueTime), it.monthly ? h("span", { class: "muted" }, "毎月") : null,
       h("button", { class: "btn sm primary", type: "button", onclick: () => recordModal(it.id) }, "記録")),
     done ? null : (nx ? h("div", { class: "nx", title: nx }, h("b", {}, "次"), nx) : null));
 }
@@ -889,7 +945,7 @@ function apRow(a){
   const done = pctNum(a) >= 100, nx = nextOf(a), memo = lastMemo(a);
   return h("div", { class: "ap" + (done ? " isdone" : "") },
     h("div", {}, h("div", { class: "name apn" }, doneBox(a), h("span", {}, a.name)),
-      h("div", { class: "nums" }, dueTag(a.due, done), a.monthly ? h("span", { class: "chip" }, "毎月") : null)),
+      h("div", { class: "nums" }, dueTag(a.due, done, a.dueTime), a.monthly ? h("span", { class: "chip" }, "毎月") : null)),
     h("div", { class: "btns" },
       h("button", { class: "btn sm primary", type: "button", onclick: () => recordModal(a.id) }, "記録・履歴"),
       h("button", { class: "btn sm ghost", type: "button", onclick: () => editItem(a) }, "編集")),
@@ -929,28 +985,148 @@ function tasksView(){
 }
 
 /* ---------- メモ帳 ---------- */
+const nz = (s) => String(s || "").normalize("NFKC").toLowerCase().replace(/[\u30a1-\u30f6]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0x60));
+const words = (q) => nz(q).split(/\s+/).filter(Boolean);
+const hit = (text, ws) => { const t = nz(text); return ws.every((w) => t.indexOf(w) > -1); };
+function hl(text, q){
+  const ws = String(q || "").normalize("NFKC").split(/\s+/).filter(Boolean).map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+  if (!ws.length) return text;
+  const re = new RegExp("(" + ws.join("|") + ")", "ig"), out = [];
+  String(text).split(re).forEach((p, i) => out.push(i % 2 ? h("mark", {}, p) : p));
+  return out;
+}
+const memoUi = { q: "", folder: "all" };
+const foldersAll = () => all("folder").sort(byCreated);
+const folderName = (id) => { const f = id && get(id); return f ? f.name : "未分類"; };
+function folderForm(f){
+  openForm({
+    title: f ? "フォルダ名を変更" : "フォルダを追加",
+    fields: [{ key: "name", label: "フォルダ名", required: true, value: f && f.name, placeholder: "例: 上長面談" }],
+    onSubmit: (v) => put(Object.assign({}, f || { type: "folder", id: uid("f"), createdAt: Date.now() }, { name: v.name })),
+    onDelete: f ? () => confirmBox("フォルダ「" + f.name + "」を削除します。中のメモは「未分類」に移ります。", "削除する", () => {
+      all("memo").filter((m) => m.folderId === f.id).forEach((m) => store.items.set(m.id, Object.assign({}, m, { folderId: "" })));
+      if (memoUi.folder === f.id) memoUi.folder = "all";
+      remove(f.id);
+    }) : null
+  });
+}
 function memoForm(m){
+  const defFolder = m ? (m.folderId || "") : (get(memoUi.folder) ? memoUi.folder : "");
   openForm({
     title: m ? "メモを編集" : "メモを追加",
     fields: [
-      { key: "at", label: "日付", type: "date", half: true, required: true, value: m ? m.at : today() },
-      { key: "title", label: "タイトル", half: true, value: m && m.title, placeholder: "例: 上長面談" },
+      { key: "at", label: "日付", type: "date", half: true, required: true, quick: "date", value: m ? m.at : today() },
+      { key: "folder", label: "フォルダ", type: "select", half: true, options: [{ value: "", label: "未分類" }].concat(foldersAll().map((f) => ({ value: f.id, label: f.name }))), value: defFolder },
+      { key: "title", label: "タイトル", value: m && m.title, placeholder: "例: 上長面談" },
       { key: "body", label: "内容", type: "textarea", rows: 9, required: true, value: m && m.body, placeholder: "話した内容、決まったこと、次にやること" }
     ],
-    onSubmit: (v) => put(Object.assign({}, m || { type: "memo", id: uid("m"), createdAt: Date.now() }, { at: v.at, title: v.title, body: v.body })),
+    onSubmit: (v) => put(Object.assign({}, m || { type: "memo", id: uid("m"), createdAt: Date.now() }, { at: v.at, title: v.title, body: v.body, folderId: v.folder })),
     onDelete: m ? () => confirmBox("このメモを削除します。", "削除する", () => remove(m.id)) : null
   });
 }
 function memoView(){
-  const ms = all("memo").sort((a, b) => (b.at || "").localeCompare(a.at || "") || byCreated(b, a));
-  return h("div", {},
-    h("div", { class: "tools" }, h("div", { class: "grp" }, h("button", { class: "btn sm primary", type: "button", onclick: () => memoForm(null) }, "+ メモ"))),
-    ms.length ? ms.map((m) => h("article", { class: "goal neu memo" },
+  const list = h("div", {});
+  const chips = h("div", { class: "folders" });
+  function drawChips(){
+    const ms = all("memo");
+    const chip = (id, label, n, fol) => {
+      const b = h("button", { class: "fchip", type: "button", "aria-pressed": String(memoUi.folder === id), onclick: () => { memoUi.folder = id; drawChips(); drawList(); } }, label, h("small", {}, String(n)));
+      if (fol) dropOn(b, (mid) => { const m = get(mid); if (m && m.type === "memo") put(Object.assign({}, m, { folderId: fol === "none" ? "" : fol })); });
+      return b;
+    };
+    chips.replaceChildren(
+      chip("all", "すべて", ms.length),
+      chip("none", "未分類", ms.filter((m) => !get(m.folderId)).length, "none"),
+      ...foldersAll().map((f) => chip(f.id, f.name, ms.filter((m) => m.folderId === f.id).length, f.id)),
+      h("button", { class: "fchip add", type: "button", onclick: () => folderForm(null) }, "+ フォルダ"),
+      ...(get(memoUi.folder) ? [h("button", { class: "fchip add", type: "button", onclick: () => folderForm(get(memoUi.folder)) }, "名前変更・削除")] : []));
+  }
+  function drawList(){
+    const ws = words(memoUi.q);
+    let ms = all("memo").filter((m) => memoUi.folder === "all" || (memoUi.folder === "none" ? !get(m.folderId) : m.folderId === memoUi.folder));
+    ms = ms.filter((m) => !ws.length || hit((m.title || "") + " " + (m.body || ""), ws));
+    ms.sort((a, b) => (b.at || "").localeCompare(a.at || "") || byCreated(b, a));
+    list.replaceChildren(...(ms.length ? ms.map((m) => h("article", { class: "goal neu memo", draggable: "true", ondragstart: dragStart(m.id) },
       h("div", { class: "goal-head" },
-        h("div", {}, h("h3", {}, m.title || "(タイトルなし)"), h("div", { class: "meta" }, h("span", { class: "muted" }, mdw(m.at)))),
+        h("div", {}, h("h3", {}, hl(m.title || "(タイトルなし)", memoUi.q)), h("div", { class: "meta" }, h("span", { class: "muted" }, mdw(m.at)), h("span", { class: "chip" }, folderName(m.folderId)))),
         h("button", { class: "btn sm ghost", type: "button", onclick: () => memoForm(m) }, "編集")),
-      h("div", { class: "memo-body" }, m.body)))
-      : h("div", { class: "empty" }, h("h3", {}, "メモはまだありません"), h("p", {}, "面談や打ち合わせの内容を、日付つきで残せます。")));
+      h("div", { class: "memo-body" }, hl(m.body, memoUi.q))))
+      : [h("div", { class: "empty" }, h("h3", {}, ws.length ? "見つかりません" : "メモはまだありません"), h("p", {}, ws.length ? "言葉を変えて探してみてください。" : "面談や打ち合わせの内容を、日付つきで残せます。"))]));
+  }
+  drawChips(); drawList();
+  const q = h("input", { type: "search", class: "msearch", placeholder: "メモを検索(タイトル・本文)", value: memoUi.q, "aria-label": "メモを検索", oninput: (e) => { memoUi.q = e.target.value; drawList(); } });
+  return h("div", {},
+    h("div", { class: "tools" }, q, h("button", { class: "btn sm primary", type: "button", onclick: () => memoForm(null) }, "+ メモ")),
+    chips, list,
+    h("p", { class: "gantt-note" }, "メモをドラッグして、上のフォルダに落とすと移せます。スマホでは「編集」からフォルダを変えてください。"));
+}
+
+/* ---------- 全体検索 ---------- */
+const sq = { q: "", type: "all", state: "all", period: "all", folder: "all" };
+function inPeriod(date, p){
+  if (p === "all") return true;
+  if (!isDate(date)) return false;
+  const t = today();
+  if (p === "today") return date === t;
+  if (p === "week") { const ws = mondayOf(t); return date >= ws && date <= addD(ws, 6); }
+  const mm = t.slice(0, 7);
+  return date.slice(0, 7) === mm;
+}
+function searchAll(){
+  const ws = words(sq.q), out = [];
+  if (!ws.length) return out;
+  const st = (x) => (pctNum(x) >= 100 ? "done" : "open");
+  const stOK = (x) => sq.state === "all" || st(x) === sq.state;
+  if (sq.type === "all" || sq.type === "goal") all("goal").forEach((g) => { if (hit([g.name, g.note, g.criteria].join(" "), ws) && inPeriod(g.due, sq.period)) out.push({ kind: "目標", title: g.name, sub: g.due ? "期日 " + mdw(g.due) : "", go: () => { closeModal(); location.hash = "goals"; } }); });
+  if (sq.type === "all" || sq.type === "ap") all("ap").forEach((a) => { if (stOK(a) && hit([a.name, a.note, (a.log || []).map((l) => l.memo + " " + l.next).join(" ")].join(" "), ws) && inPeriod(a.due, sq.period)) out.push({ kind: "AP", title: a.name, sub: (st(a) === "done" ? "完了 " : "") + "期限 " + mdw(a.due), go: () => { closeModal(); recordModal(a.id); } }); });
+  if (sq.type === "all" || sq.type === "task") all("task").forEach((t) => { if (stOK(t) && hit([t.name, t.note, (t.log || []).map((l) => l.memo + " " + l.next).join(" ")].join(" "), ws) && inPeriod(t.due, sq.period)) out.push({ kind: "タスク", title: t.name, sub: (st(t) === "done" ? "完了 " : "") + "期限 " + mdw(t.due) + (t.dueTime ? " " + t.dueTime : ""), go: () => { closeModal(); recordModal(t.id); } }); });
+  if (sq.type === "all" || sq.type === "memo") all("memo").forEach((m) => {
+    if (sq.folder !== "all" && (sq.folder === "none" ? get(m.folderId) : m.folderId !== sq.folder)) return;
+    if (hit((m.title || "") + " " + (m.body || ""), ws) && inPeriod(m.at, sq.period)) {
+      const body = String(m.body || ""), i = Math.max(0, nz(body).indexOf(ws[0]) - 20);
+      out.push({ kind: "メモ", title: m.title || "(タイトルなし)", sub: mdw(m.at) + "  " + folderName(m.folderId), snip: body.slice(i, i + 80), go: () => { closeModal(); memoForm(m); } });
+    }
+  });
+  return out;
+}
+function openSearch(){
+  const res = h("div", { class: "sres", "aria-live": "polite" });
+  const holder = h("div", { class: "sfilters" });
+  function filters(){
+    const mk = (key, opts) => { const g = h("div", { class: "seg", role: "group" }); opts.forEach((o) => g.append(h("button", { type: "button", "aria-pressed": String(sq[key] === o[0]), onclick: () => { sq[key] = o[0]; filters(); draw(); } }, o[1]))); return g; };
+    holder.replaceChildren(
+      mk("type", [["all", "すべて"], ["goal", "目標"], ["ap", "AP"], ["task", "タスク"], ["memo", "メモ"]]),
+      mk("state", [["all", "状態すべて"], ["open", "未完了"], ["done", "完了"]]),
+      h("details", { class: "sdet" }, h("summary", {}, "詳細"),
+        h("div", { class: "sdetb" }, h("span", { class: "muted" }, "期間"), mk("period", [["all", "すべて"], ["today", "今日"], ["week", "今週"], ["month", "今月"]]),
+          h("span", { class: "muted" }, "メモのフォルダ"),
+          h("select", { "aria-label": "メモのフォルダ", onchange: (e) => { sq.folder = e.target.value; draw(); } }, [h("option", { value: "all" }, "すべて"), h("option", { value: "none" }, "未分類")].concat(foldersAll().map((f) => h("option", { value: f.id }, f.name))).map((o) => { if (o.value === sq.folder) o.selected = true; return o; })))));
+  }
+  function draw(){
+    const items = searchAll();
+    if (!words(sq.q).length){
+      const rc = ui.recent || [];
+      res.replaceChildren(rc.length ? h("div", {}, h("div", { class: "muted", style: "margin:6px 0" }, "最近の検索"), h("div", { class: "folders" }, rc.map((r) => h("button", { class: "fchip", type: "button", onclick: () => { sq.q = r; inp.value = r; draw(); } }, r)))) : h("p", { class: "muted" }, "言葉を入れると、目標・AP・タスク・メモをまとめて探します。スペースで区切ると、すべてを含むものに絞れます。"));
+      return;
+    }
+    if (!items.length){ res.replaceChildren(h("p", { class: "muted" }, "見つかりません。")); return; }
+    const groups = ["目標", "AP", "タスク", "メモ"], nodes = [];
+    groups.forEach((gname) => {
+      const g = items.filter((x) => x.kind === gname);
+      if (!g.length) return;
+      nodes.push(h("div", { class: "sgh" }, gname, h("small", {}, g.length + "件")));
+      g.slice(0, 50).forEach((x) => nodes.push(h("button", { class: "sitem", type: "button", onclick: () => { saveRecent(); x.go(); } },
+        h("b", {}, hl(x.title, sq.q)), x.sub ? h("span", { class: "muted" }, x.sub) : null, x.snip ? h("span", { class: "snip" }, hl(x.snip, sq.q)) : null)));
+    });
+    res.replaceChildren(...nodes);
+  }
+  function saveRecent(){
+    const q = sq.q.trim(); if (!q) return;
+    ui.recent = [q].concat((ui.recent || []).filter((x) => x !== q)).slice(0, 5); saveUi();
+  }
+  const inp = h("input", { type: "search", class: "msearch", placeholder: "目標・AP・タスク・メモを検索", value: sq.q, "aria-label": "検索", oninput: (e) => { sq.q = e.target.value; draw(); }, onkeydown: (e) => { if (e.key === "Enter") saveRecent(); } });
+  filters(); draw();
+  openModal("検索", h("div", { class: "form" }, inp, holder, res));
 }
 
 /* ---------- summary / tabs ---------- */
@@ -1267,9 +1443,16 @@ function calToolbar(){
         h("button", { type: "button", "aria-pressed": String(ui.calView !== "week"), onclick: setView("month") }, "月"),
         h("button", { type: "button", "aria-pressed": String(ui.calView === "week"), onclick: setView("week") }, "週")),
       h("label", { class: "tg" }, h("input", { type: "checkbox", checked: ui.hideDone, onchange: (e) => { ui.hideDone = e.target.checked; saveUi(); render(); } }), "完了を隠す"),
-      h("button", { class: "btn sm primary", type: "button", onclick: () => taskForm(null, { from: ui.calView === "week" ? mondayOf(cal.cursor) : cal.cursor, due: ui.calView === "week" ? mondayOf(cal.cursor) : cal.cursor }) }, "+ タスク")));
+      h("button", { class: "btn sm primary", type: "button", onclick: () => taskForm(null, { due: ui.calView === "week" ? mondayOf(cal.cursor) : cal.cursor }) }, "+ タスク")));
 }
 
+function dragStart(id){ return (e) => { e.dataTransfer.setData("text/plain", id); e.dataTransfer.effectAllowed = "move"; }; }
+function dropOn(el, onId){
+  el.addEventListener("dragover", (e) => { e.preventDefault(); el.classList.add("dropt"); });
+  el.addEventListener("dragleave", () => el.classList.remove("dropt"));
+  el.addEventListener("drop", (e) => { e.preventDefault(); el.classList.remove("dropt"); const id = e.dataTransfer.getData("text/plain"); if (id) onId(id); });
+}
+function moveTaskTo(date){ return (id) => { const t = get(id); if (t && t.type === "task") put(Object.assign({}, t, { from: date, due: date })); }; }
 function monthView(tasks){
   const c = parse(cal.cursor), y = c.getFullYear(), m = c.getMonth();
   const first = ymd(new Date(y, m, 1)), last = ymd(new Date(y, m + 1, 0));
@@ -1280,26 +1463,32 @@ function monthView(tasks){
   for (let ws = mondayOf(first); ws <= last; ws = addD(ws, 7)) weeks.push(ws);
   const rows = weeks.map((ws) => {
     const we = addD(ws, 6);
-    const segs = tasks.filter((t) => t.from <= we && t.due >= ws).map((t) => ({ t: t, s: Math.max(0, between(ws, t.from)), e: Math.min(6, between(ws, t.due)) }));
-    segs.sort((a, b) => a.s - b.s || (b.e - b.s) - (a.e - a.s));
+    const segs = tasks.filter((t) => t.due >= ws && t.due <= we).map((t) => ({ t: t, s: between(ws, t.due), e: between(ws, t.due) }));
+    segs.sort((a, b) => a.s - b.s || (a.t.dueTime || "").localeCompare(b.t.dueTime || ""));
     const ends = [];
     segs.forEach((sg) => { let l = 0; while (ends[l] !== undefined && ends[l] >= sg.s) l++; ends[l] = sg.e; sg.lane = l; });
     const days = [0, 1, 2, 3, 4, 5, 6].map((i) => {
       const d = addD(ws, i), n = recs.get(d) || 0;
       return h("div", { class: "mday" + (parse(d).getMonth() !== m ? " out" : "") + (d === tdy ? " today" : ""), style: "grid-row:1;grid-column:" + (i + 1) },
-        h("button", { class: "dn", type: "button", "aria-label": md(d) + "の週を開く", onclick: () => { ui.calView = "week"; cal.cursor = d; saveUi(); render(); } }, String(parse(d).getDate())),
+        h("span", { class: "dn" }, String(parse(d).getDate())),
         n ? h("span", { class: "rdot", title: "記録 " + n + "件" }, "●") : null);
     });
     const bars = segs.map((sg) => {
-      const t = sg.t, done = pctNum(t) >= 100, over = !done && diffDays(t.due) < 0, cl = t.from < ws, cr = t.due > we;
-      return h("button", { class: "mbar" + (over ? " over" : "") + (done ? " done" : "") + (cl ? " cl" : "") + (cr ? " cr" : ""), type: "button",
-        style: "--h:" + hues.get(t.id) + ";grid-row:" + (sg.lane + 2) + ";grid-column:" + (sg.s + 1) + "/" + (sg.e + 2),
-        title: t.name + "  " + md(t.from) + "〜" + md(t.due), onclick: () => recordModal(t.id) },
-        h("span", { class: "mt" }, (cl ? "◂ " : "") + t.name), cr ? null : h("span", { class: "mflag", "aria-label": "期限" }, "⚑"));
+      const t = sg.t, done = pctNum(t) >= 100, over = !done && diffDays(t.due) < 0;
+      const bEl = h("button", { class: "mbar" + (over ? " over" : "") + (done ? " done" : ""), type: "button", draggable: "true", ondragstart: dragStart(t.id),
+        style: "--h:" + hues.get(t.id) + ";grid-row:" + (sg.lane + 2) + ";grid-column:" + (sg.s + 1),
+        title: (t.dueTime ? t.dueTime + " " : "") + t.name + "  " + md(t.due), onclick: () => recordModal(t.id) },
+        h("span", { class: "mt" }, (t.dueTime ? t.dueTime + " " : "") + t.name));
+      dropOn(bEl, moveTaskTo(t.due));
+      return bEl;
     });
-    return h("div", { class: "mweek" },
-      h("div", { class: "mbg" }, [0, 1, 2, 3, 4, 5, 6].map(() => h("div", {}))),
-      h("div", { class: "mfg" }, days, bars));
+    const bg = [0, 1, 2, 3, 4, 5, 6].map((i) => {
+      const d = addD(ws, i);
+      const cell = h("div", { class: "mcellbg", title: md(d) + " にタスクを追加", onclick: () => taskForm(null, { due: d }) });
+      dropOn(cell, moveTaskTo(d));
+      return cell;
+    });
+    return h("div", { class: "mweek" }, h("div", { class: "mbg" }, bg), h("div", { class: "mfg" }, days, bars));
   });
   return h("div", { class: "cal" }, h("div", { class: "mhead" }, ["月", "火", "水", "木", "金", "土", "日"].map((d) => h("div", {}, d))), rows);
 }
@@ -1312,23 +1501,25 @@ function weekView(tasks){
     h("div", { class: "wk-left" }, h("b", {}, "タスク")),
     h("div", { class: "wk-days" }, days.map((d, i) => h("div", { class: "wk-hd" + (d === tdy ? " today" : ""), style: "grid-row:1;grid-column:" + (i + 1) },
       h("span", {}, md(d) + "(" + WD[parse(d).getDay()] + ")"),
-      h("button", { class: "wk-plus", type: "button", "aria-label": md(d) + "にタスクを追加", onclick: () => taskForm(null, { from: d, due: d }) }, "+")))));
+      h("button", { class: "wk-plus", type: "button", "aria-label": md(d) + "にタスクを追加", onclick: () => taskForm(null, { due: d }) }, "+")))));
   const rows = rowsT.map((t) => {
     const done = pctNum(t) >= 100, over = !done && diffDays(t.due) < 0, nx = nextOf(t);
     const overlap = t.from <= we && t.due >= ws;
     const s = Math.max(0, between(ws, t.from)), e = Math.min(6, between(ws, t.due));
     const left = h("div", { class: "wk-left" },
       h("div", { class: "l1" }, doneBox(t), h("button", { class: "nm", type: "button", title: t.name, onclick: () => taskForm(t) }, t.name)),
-      h("div", { class: "l2" }, dueTag(t.due, done), h("button", { class: "btn sm primary", type: "button", onclick: () => recordModal(t.id) }, "記録")),
+      h("div", { class: "l2" }, dueTag(t.due, done, t.dueTime), h("button", { class: "btn sm primary", type: "button", onclick: () => recordModal(t.id) }, "記録")),
       done ? null : (nx ? h("div", { class: "nx" }, h("b", {}, "次"), nx) : h("div", { class: "nx none" }, "次にやること: 未設定")),
       t.note ? h("div", { class: "wk-note" }, h("b", {}, "メモ"), t.note) : null);
     const cells = days.map((d, i) => {
       const recs = (t.log || []).filter((l) => l.at === d);
-      return h("div", { class: "wk-cell" + (d === tdy ? " today" : ""), style: "grid-row:1;grid-column:" + (i + 1) },
+      const cellEl = h("div", { class: "wk-cell" + (d === tdy ? " today" : ""), style: "grid-row:1;grid-column:" + (i + 1), onclick: (e) => { if (e.target === cellEl) taskForm(null, { due: d }); } },
         t.due === d ? h("div", { class: "wk-due" + (over ? " over" : "") }, "期限") : null,
         recs.map((l) => h("div", { class: "rec" }, h("b", {}, (l.pct >= 100 ? "完了" : "記録")), l.memo ? " " + l.memo : "")));
+      dropOn(cellEl, moveTaskTo(d));
+      return cellEl;
     });
-    const bar = overlap ? h("button", { class: "wk-bar" + (over ? " over" : "") + (done ? " done" : ""), type: "button", style: "grid-row:1;grid-column:" + (s + 1) + "/" + (e + 2),
+    const bar = overlap ? h("button", { class: "wk-bar" + (over ? " over" : "") + (done ? " done" : ""), type: "button", draggable: "true", ondragstart: dragStart(t.id), style: "grid-row:1;grid-column:" + (s + 1) + "/" + (e + 2),
       title: t.name + "  " + md(t.from) + "〜" + md(t.due), onclick: () => recordModal(t.id) },
       h("span", {}, (t.from < ws ? "◂ " : "") + (done ? "✓ " : "") + t.name), t.due <= we ? h("span", { class: "mflag" }, "⚑") : null) : null;
     return h("div", { class: "wk-row", style: "--h:" + hues.get(t.id) }, left, h("div", { class: "wk-days" }, cells, bar));
@@ -1341,7 +1532,7 @@ function calendarView(){
   return h("div", {}, calToolbar(), ui.calView === "week" ? weekView(tasks) : monthView(tasks),
     h("p", { class: "gantt-note" }, ui.calView === "week"
       ? "日付の「+」から、その日にタスクを追加できます。バーや「記録」を押すと、メモを記録できます。"
-      : "⚑ は期限の日、● は記録した日です。日付の数字を押すと、その週の詳細が開きます。バーを押すと記録できます。"));
+      : "マスをタップすると、その日のタスクを追加できます。タスクをドラッグすると、別の日に移せます。● は記録した日です。バーを押すと記録できます。"));
 }
 
 
@@ -1394,6 +1585,7 @@ function render(){
   $("#today").textContent = (() => { const d = new Date(); return d.getFullYear() + "年" + (d.getMonth() + 1) + "月" + d.getDate() + "日(" + WD[d.getDay()] + ")"; })();
   $("#pageTitle").textContent = TITLES[r];
   $("#btnExport").hidden = $("#btnImport").hidden = r === "passwords";
+  const fab = $("#fab"); if (fab) fab.hidden = r === "passwords";
   if (r === "passwords"){ renderVault(); return; }
   const app = $("#app");
   const old = app.querySelector(".gantt");
@@ -1418,10 +1610,10 @@ function render(){
   else if (r === "tasks") content.push(tasksView());
   else if (r === "calendar") content.push(calendarView());
   else if (r === "memo") content.push(memoView());
-  const main = r !== "memo";
+  const main = true;
   const tab = (label, hash) => h("button", { class: "tab", type: "button", "aria-current": r === hash ? "page" : null, onclick: () => { location.hash = hash; } }, label);
   app.replaceChildren(
-    ...(main ? [summary(), h("nav", { class: "tabs", "aria-label": "表示切り替え" }, tab("目標", "goals"), tab("目標の予定", "schedule"), tab("タスク", "tasks"), tab("タスクの予定", "calendar"))] : []),
+    ...(main ? [...(r === "memo" ? [] : [summary()]), h("nav", { class: "tabs", "aria-label": "表示切り替え" }, tab("目標", "goals"), tab("目標の予定", "schedule"), tab("タスク", "tasks"), tab("タスクの予定", "calendar"))] : []),
     ...content);
   if (sched){
     const g = app.querySelector(".gantt");
@@ -1439,6 +1631,37 @@ window.addEventListener("hashchange", () => {
 });
 window.addEventListener("resize", (() => { let t; return () => { clearTimeout(t); t = setTimeout(() => { if (route() !== "passwords") render(); }, 200); }; })());
 
+/* ---------- キーボードショートカット ---------- */
+function overlayOpen(){ return modalRoot.children.length > 0 || menuRoot.children.length > 0; }
+function helpModal(){
+  const rows = [["Ctrl を2回", "新規メモ"], ["/", "検索"], ["T", "タスクを追加"], ["1〜4", "目標 / 目標の予定 / タスク / タスクの予定"], ["Esc", "閉じる"], ["?", "この一覧"]];
+  openModal("キーボードショートカット", h("div", { class: "keys" }, rows.map((r) => h("div", { class: "krow" }, h("kbd", {}, r[0]), h("span", {}, r[1])))));
+}
+function initKeys(){
+  let lastCtrl = 0;
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Control"){
+      if (e.repeat) return;
+      const now = Date.now();
+      if (lastCtrl && now - lastCtrl < 400){
+        lastCtrl = 0;
+        if (!overlayOpen() && route() !== "passwords") memoForm(null);
+      } else lastCtrl = now;
+      return;
+    }
+    lastCtrl = 0;
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    const t = e.target, tag = t && t.tagName;
+    if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || (t && t.isContentEditable)) return;
+    if (overlayOpen() || route() === "passwords") return;
+    const k = e.key;
+    if (k === "/"){ e.preventDefault(); openSearch(); }
+    else if (k === "t" || k === "T"){ e.preventDefault(); taskForm(null); }
+    else if (k === "?"){ helpModal(); }
+    else if (k >= "1" && k <= "4"){ location.hash = ["goals", "schedule", "tasks", "calendar"][Number(k) - 1]; }
+  });
+}
+
 /* ---------- boot ---------- */
 function boot(){
   try{
@@ -1455,6 +1678,10 @@ function boot(){
     setBanner("保存済みデータを読み込めませんでした。バックアップがあれば「読み込み」で復元できます。", true);
   }
   $("#btnMenu").addEventListener("click", openMenu);
+  $("#btnSearch").addEventListener("click", openSearch);
+  const fab = h("button", { class: "fab", id: "fab", type: "button", "aria-label": "メモを書く", title: "メモを書く", onclick: () => memoForm(null) }, "✎");
+  document.body.append(fab);
+  initKeys();
   $("#btnExport").addEventListener("click", exportData);
   const fin = $("#fileIn");
   $("#btnImport").addEventListener("click", () => fin.click());
