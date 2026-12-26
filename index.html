@@ -1718,10 +1718,8 @@ function todayView(){
   };
   const sec = (title, list, cls) => list.length ? h("section", { class: "tsec " + (cls || "") }, h("h2", {}, title, h("small", {}, list.length + "件")), h("div", { class: "card-list" }, list.map(row))) : null;
   const rs = all("routine").filter((r) => routineDue(r, t)).sort((a, b) => (a.time || "99:99").localeCompare(b.time || "99:99"));
-  const rdone = rs.filter((r) => rDone(r, t)).length;
-  const rsec = rs.length ? h("section", { class: "tsec" }, h("h2", {}, "今日のルーティン", h("small", {}, rdone + "/" + rs.length + " 完了")),
-    h("div", { class: "card-list" }, rs.map((r) => h("div", { class: "trow" + (rDone(r, t) ? " isdone" : "") },
-      h("button", { class: "ckb" + (rDone(r, t) ? " on" : ""), type: "button", role: "checkbox", "aria-checked": String(rDone(r, t)), "aria-label": r.name + " を完了にする", onclick: () => toggleRoutine(r, t) }, rDone(r, t) ? "✓" : ""),
+  const rsec = rs.length ? h("section", { class: "tsec" }, h("h2", {}, "今日のルーティン", h("small", {}, rs.length + "件")),
+    h("div", { class: "card-list" }, rs.map((r) => h("div", { class: "trow" },
       h("div", { class: "tn" }, h("div", { class: "tt" }, r.name), h("div", { class: "ts" }, h("span", { class: "chip" }, freqLabel(r)), r.time ? h("span", { class: "muted" }, r.time) : null)))))) : null;
   const empty = !over.length && !now.length && !soon.length && !rs.length;
   return h("div", {},
@@ -1761,8 +1759,7 @@ function routineView(){
     h("div", { class: "tools" }, h("div", { class: "muted" }, "毎日・毎週のやること。時刻になると、アプリを開いている間にポップアップでお知らせします。"), h("div", { class: "grp" }, h("button", { class: "btn sm primary", type: "button", onclick: () => routineForm(null) }, "+ ルーティン"))),
     rs.length ? h("article", { class: "goal neu" }, h("div", { class: "aps" }, rs.map((r) => h("div", { class: "ap" },
       h("div", {}, h("div", { class: "name apn" },
-        routineDue(r, t) ? h("button", { class: "ckb" + (rDone(r, t) ? " on" : ""), type: "button", role: "checkbox", "aria-checked": String(rDone(r, t)), "aria-label": r.name + " を今日完了にする", onclick: () => toggleRoutine(r, t) }, rDone(r, t) ? "✓" : "") : h("span", { class: "ckb off", "aria-hidden": "true" }),
-        h("span", {}, r.name)),
+h("span", {}, r.name)),
         h("div", { class: "nums" }, h("span", { class: "chip" }, freqLabel(r)), r.time ? h("span", { class: "due" }, r.time) : h("span", { class: "muted" }, "時刻なし"), h("span", { class: "muted" }, r.popup === false ? "ポップアップなし" : "ポップアップあり"), routineDue(r, t) ? null : h("span", { class: "muted" }, "今日はなし"))),
       h("div", { class: "btns" }, h("button", { class: "btn sm ghost", type: "button", onclick: () => routineForm(r) }, "編集")),
       r.note ? h("div", { class: "lm", style: "white-space:pre-wrap" }, r.note) : null))))
@@ -1810,7 +1807,16 @@ function linksView(){
 /* ---------- お知らせ(ポップアップ・通知) ---------- */
 const rem = { snooze: {}, shown: new Set() };
 function remRoot(){ let r = document.getElementById("remRoot"); if (!r){ r = h("div", { id: "remRoot", class: "rem-root" }); document.body.append(r); } return r; }
-function notifyBrowser(title, body){ try{ if ("Notification" in window && Notification.permission === "granted") new Notification(title, { body: body }); } catch (e){} }
+function notifyBrowser(title, body){
+  if (ui.browserNotify === false) return;
+  try{
+    if (!("Notification" in window) || Notification.permission !== "granted") return;
+    const opt = { body: body, icon: "icon-192.png", badge: "icon-192.png", tag: "gt-" + title };
+    const plain = () => { try{ new Notification(title, opt); } catch (e){} };
+    if ("serviceWorker" in navigator && navigator.serviceWorker.getRegistration) navigator.serviceWorker.getRegistration().then((reg) => { if (reg && reg.showNotification) reg.showNotification(title, opt); else plain(); }).catch(plain);
+    else plain();
+  } catch (e){}
+}
 function remPop(key, title, lines, actions){
   if (rem.shown.has(key)) return;
   rem.shown.add(key);
@@ -1818,7 +1824,7 @@ function remPop(key, title, lines, actions){
   const card = h("div", { class: "rem", role: "alertdialog", "aria-label": title },
     h("div", { class: "rem-t" }, title),
     lines.length ? h("ul", { class: "rem-l" }, lines.map((l) => h("li", {}, l))) : null,
-    h("div", { class: "rem-a" }, actions.concat([{ label: "閉じる" }]).map((a) => h("button", { class: "btn sm" + (a.primary ? " primary" : ""), type: "button", onclick: () => { close(); if (a.fn) a.fn(); } }, a.label))));
+    h("div", { class: "rem-a" }, actions.concat([{ label: "OK", primary: !actions.some((a) => a.primary) }]).map((a) => h("button", { class: "btn sm" + (a.primary ? " primary" : ""), type: "button", onclick: () => { close(); if (a.fn) a.fn(); } }, a.label))));
   remRoot().append(card);
   notifyBrowser(title, lines.join(" / "));
 }
@@ -1835,7 +1841,6 @@ function checkReminders(){
     delete rem.snooze[r.id];
     ui.fired["r:" + r.id] = t; saveUi();
     remPop("r:" + r.id, r.time + "  " + r.name, r.note ? [r.note] : [], [
-      { label: "完了", primary: true, fn: () => toggleRoutine(r, today()) },
       { label: "10分後にもう一度", fn: () => { rem.snooze[r.id] = Date.now() + 600000; } }]);
   });
   if (ui.notify === false) return;
@@ -1864,10 +1869,11 @@ function notifySettings(){
     submit: "保存",
     fields: [
       { key: "notify", label: "期限のお知らせ(未完了のみ)", type: "select", options: [{ value: "1", label: "出す" }, { value: "0", label: "出さない" }], value: ui.notify === false ? "0" : "1" },
-      { key: "days", label: "いつから出すか", type: "select", options: [{ value: "0", label: "当日から" }, { value: "1", label: "前日から" }], value: String(ui.notifyDays >= 1 ? 1 : 0) }
+      { key: "days", label: "いつから出すか", type: "select", options: [{ value: "0", label: "当日から" }, { value: "1", label: "前日から" }], value: String(ui.notifyDays >= 1 ? 1 : 0) },
+      { key: "bn", label: "画面の隅の通知(ブラウザの通知)", type: "select", options: [{ value: "1", label: "使う(許可している場合)" }, { value: "0", label: "使わない(アプリ内のポップアップだけ)" }], value: ui.browserNotify === false ? "0" : "1" }
     ],
-    footer: h("div", { class: "form", style: "margin-top:14px" }, h("p", { class: "muted", style: "margin:0" }, "お知らせは、アプリを開いている間に出ます。閉じていると出ません。ルーティンの時刻のお知らせは、ルーティンごとに入・切を選べます。"), status, btn),
-    onSubmit: (v) => { ui.notify = v.notify === "1"; ui.notifyDays = Number(v.days); saveUi(); toast("通知の設定を保存しました。"); }
+    footer: h("div", { class: "form", style: "margin-top:14px" }, h("p", { class: "muted", style: "margin:0" }, "お知らせは、アプリを開いている間に出ます。閉じていると出ません。画面の隅の通知は、パソコンやブラウザが出す表示なので、見た目はアプリ側では変えられません。アプリ窓(ホーム画面に追加)で開くと、通知の送り主がアプリの名前になります。"), status, btn),
+    onSubmit: (v) => { ui.notify = v.notify === "1"; ui.notifyDays = Number(v.days); ui.browserNotify = v.bn === "1"; saveUi(); toast("通知の設定を保存しました。"); }
   });
 }
 
