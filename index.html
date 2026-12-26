@@ -127,6 +127,7 @@ kbd{min-width:84px;text-align:center;border:1px solid var(--line);border-bottom-
 .rem-l{margin:0 0 10px;padding-left:20px;line-height:1.7;overflow-wrap:anywhere}
 .rem-a{display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end}
 .ap a.btn{text-decoration:none;display:inline-flex;align-items:center}
+.sync-ok{color:var(--accent)}.sync-err{color:var(--bad);border-color:var(--bad)}.sync-busy{opacity:.7}
 </style>
 </head>
 <body>
@@ -467,7 +468,7 @@ const DEFAULT_END = "2027-03-31";
 
 /* ---------- store ---------- */
 const KEY = "goal-tracker-v1", UIKEY = "goal-tracker-ui-v1";
-const store = { items: new Map(), warn: false };
+const store = { items: new Map(), deleted: new Map(), snap: null, warn: false };
 const ui = { mode: "goal", hideDone: false, calView: "month", showDoneTasks: false, taskSort: "due" };
 
 function setBanner(text, isErr){
@@ -521,9 +522,27 @@ function migrate(){
   }
   if (changed) persist();
 }
+const snapStr = (x) => JSON.stringify(x, (k, v) => (k === "updatedAt" ? undefined : v));
+function resnap(){ store.snap = new Map([...store.items.values()].map((x) => [x.id, snapStr(x)])); }
+/* 変わった項目に更新時刻を付け、消えた項目は「削除の記録」に残す(同期用) */
+function stampChanges(){
+  if (!store.snap) return;
+  const now = Date.now();
+  store.items.forEach((x) => {
+    const sn = snapStr(x);
+    if (store.snap.get(x.id) !== sn){ x.updatedAt = now; store.snap.set(x.id, sn); }
+    store.deleted.delete(x.id);
+  });
+  [...store.snap.keys()].forEach((id) => { if (!store.items.has(id)){ store.deleted.set(id, now); store.snap.delete(id); } });
+}
+function writeLocal(){
+  localStorage.setItem(KEY, JSON.stringify({ v: 4, items: [...store.items.values()], deleted: [...store.deleted].map(([id, at]) => ({ id: id, at: at })) }));
+}
 function persist(){
   try{
-    localStorage.setItem(KEY, JSON.stringify({ v: 4, items: [...store.items.values()] }));
+    stampChanges();
+    writeLocal();
+    schedulePush();
     if (store.warn){ store.warn = false; setBanner(null); }
   } catch (e){
     store.warn = true;
@@ -619,6 +638,7 @@ function openMenu(){
       item("リンク集", "よく使うURLの保管庫", "links"),
       item("メモ帳", "フォルダ分け・検索つき", "memo"),
       h("button", { class: "mi", type: "button", onclick: () => { closeMenu(); notifySettings(); } }, h("b", {}, "通知の設定"), h("span", { class: "muted" }, "期限のお知らせの入・切、ブラウザ通知")),
+      h("button", { class: "mi", type: "button", onclick: () => { closeMenu(); syncSettings(); } }, h("b", {}, "同期の設定"), h("span", { class: "muted" }, "パソコンとスマホの内容を自動でそろえる")),
       item("パスワード管理", "この端末に保存(暗号化は任意)", "passwords")));
   menuRoot.replaceChildren(ov);
   const first = ov.querySelector(".mi");
@@ -1877,6 +1897,176 @@ function notifySettings(){
   });
 }
 
+
+/* ---------- 同期(GitHubの非公開リポジトリ) ---------- */
+const SYNCKEY = "goal-tracker-sync-v1";
+const sync = { cfg: null, busy: false, again: false, timer: null, state: "off", msg: "", at: "" };
+const b64e = (t) => btoa(unescape(encodeURIComponent(t)));
+const b64d = (t) => decodeURIComponent(escape(atob(String(t).replace(/\s/g, ""))));
+function loadSyncCfg(){
+  try{ const c = JSON.parse(localStorage.getItem(SYNCKEY) || "null"); sync.cfg = c && c.token && c.repo ? c : null; } catch (e){ sync.cfg = null; }
+}
+function saveSyncCfg(){
+  try{ if (sync.cfg) localStorage.setItem(SYNCKEY, JSON.stringify(sync.cfg)); else localStorage.removeItem(SYNCKEY); } catch (e){}
+}
+function canon(items, del){
+  return JSON.stringify([[...items].sort((a, b) => (a.id < b.id ? -1 : 1)), [...del].sort((a, b) => (a[0] < b[0] ? -1 : 1))]);
+}
+function mergeData(li, ld, ri, rd){
+  const L = new Map(li.map((x) => [x.id, x])), R = new Map(ri.map((x) => [x.id, x]));
+  const D = new Map(ld);
+  rd.forEach((at, id) => { if ((D.get(id) || 0) < at) D.set(id, at); });
+  const out = new Map();
+  new Set([...L.keys(), ...R.keys()]).forEach((id) => {
+    const a = L.get(id), b = R.get(id);
+    const it = a && b ? ((b.updatedAt || 0) > (a.updatedAt || 0) ? b : a) : (a || b);
+    const d = D.get(id) || 0;
+    if (d && d >= (it.updatedAt || 0)) return;
+    out.set(id, it);
+  });
+  const cut = Date.now() - 60 * 864e5;
+  [...D].forEach(([id, at]) => { if (at < cut || out.has(id)) D.delete(id); });
+  return { items: [...out.values()], del: D };
+}
+function syncErr(msg){ const e = new Error(msg); e.friendly = true; return e; }
+function httpErr(st){
+  if (st === 401) return syncErr("トークンが無効か、期限切れです。GitHubでトークンを作り直し、「同期の設定」で入れ直してください。");
+  if (st === 403) return syncErr("権限がないか、回数の上限です。トークンの Contents が「Read and write」になっているか確認してください。");
+  if (st === 404) return syncErr("同期先のリポジトリが見つかりません。名前(例: app-y-nakano/goal-tracker-data)とトークンの対象を確認してください。");
+  return syncErr("同期に失敗しました(エラー " + st + ")。");
+}
+function ghReq(method, body, raw){
+  const hd = { Authorization: "Bearer " + sync.cfg.token, Accept: raw ? "application/vnd.github.raw+json" : "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28" };
+  if (body) hd["Content-Type"] = "application/json";
+  return fetch("https://api.github.com/repos/" + sync.cfg.repo + "/contents/data.json", { method: method, cache: "no-store", headers: hd, body: body ? JSON.stringify(body) : undefined });
+}
+const looksPristine = () => [...store.items.values()].every((x) => ["goal", "ap", "task", "settings"].includes(x.type) && !x.updatedAt);
+async function doSync(mode, retry){
+  const r = await ghReq("GET");
+  let remote = null, sha = null;
+  if (r.status === 404){ remote = null; }
+  else if (!r.ok) throw httpErr(r.status);
+  else {
+    const j = await r.json();
+    sha = j.sha;
+    let txt;
+    if (j.content && j.encoding === "base64") txt = b64d(j.content);
+    else { const r2 = await ghReq("GET", null, true); if (!r2.ok) throw httpErr(r2.status); txt = await r2.text(); }
+    try{ remote = JSON.parse(txt); } catch (e){ throw syncErr("同期先のファイルを読めませんでした。"); }
+  }
+  const ri = remote && Array.isArray(remote.items) ? remote.items.filter((x) => x && x.type && x.id).map(normalize) : [];
+  const rd = new Map(((remote && remote.deleted) || []).filter((x) => x && x.id).map((x) => [x.id, Number(x.at) || 0]));
+  const li = [...store.items.values()];
+  if (mode === "auto") mode = remote && looksPristine() ? "pull" : "merge";
+  let mi, md;
+  if (mode === "pull"){
+    if (!remote) throw syncErr("同期先にまだデータがありません。先にパソコンで同期してください。");
+    mi = ri; md = rd;
+  } else if (mode === "push"){ mi = li; md = new Map(store.deleted); }
+  else { const m = mergeData(li, store.deleted, ri, rd); mi = m.items; md = m.del; }
+  if (canon(mi, md) !== canon(li, store.deleted)){
+    store.items = new Map(mi.map((x) => [x.id, x]));
+    store.deleted = md;
+    resnap();
+    try{ writeLocal(); } catch (e){}
+    if (route() !== "passwords" && !document.querySelector(".overlay")) render();
+  }
+  if (!remote || canon(mi, md) !== canon(ri, rd)){
+    const body = { message: "sync " + new Date().toISOString(), content: b64e(JSON.stringify({ v: 4, items: mi, deleted: [...md].map(([id, at]) => ({ id: id, at: at })), savedAt: Date.now() })) };
+    if (sha) body.sha = sha;
+    const pr = await ghReq("PUT", body);
+    if ((pr.status === 409 || pr.status === 422) && !retry) return doSync(mode === "pull" ? "merge" : mode, true);
+    if (!pr.ok) throw httpErr(pr.status);
+  }
+}
+async function syncNow(){
+  if (!sync.cfg) return;
+  if (sync.busy){ sync.again = true; return; }
+  sync.busy = true;
+  setSyncState("busy", "同期しています…");
+  try{
+    await doSync(sync.cfg.firstMode || "merge", false);
+    if (sync.cfg.firstMode){ delete sync.cfg.firstMode; saveSyncCfg(); }
+    const d = new Date();
+    sync.at = String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0");
+    setSyncState("ok", "最後に同期した時刻: " + sync.at);
+  } catch (e){
+    setSyncState("err", e && e.friendly ? e.message : (navigator.onLine === false || (e && e.name === "TypeError")) ? "ネットにつながっていないようです。つながったら自動で再開します。" : "同期に失敗しました。しばらくしてからもう一度ためします。");
+  }
+  sync.busy = false;
+  if (sync.again){ sync.again = false; schedulePush(); }
+}
+function schedulePush(){
+  if (!sync.cfg) return;
+  clearTimeout(sync.timer);
+  sync.timer = setTimeout(syncNow, 4000);
+}
+function setSyncState(st, msg){ sync.state = st; if (msg != null) sync.msg = msg; updBadge(); }
+function updBadge(){
+  let b = document.getElementById("syncBadge");
+  if (!sync.cfg){ if (b) b.remove(); return; }
+  if (!b){ b = h("button", { type: "button", id: "syncBadge", onclick: syncSettings }); $("#btnSearch").before(b); }
+  b.className = "btn sm sync-" + sync.state;
+  b.textContent = sync.state === "busy" ? "同期中…" : sync.state === "ok" ? "同期済 " + sync.at : sync.state === "err" ? "同期エラー" : "同期";
+  b.title = sync.msg || "";
+}
+function initGh(){
+  loadSyncCfg();
+  updBadge();
+  if (!sync.cfg) return;
+  setTimeout(syncNow, 1500);
+  setInterval(syncNow, 60000);
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") syncNow(); });
+  window.addEventListener("online", syncNow);
+}
+function syncSettings(){
+  const c = sync.cfg;
+  const resolve = (v) => {
+    let token = v.token, repo = v.repo;
+    if (v.code){
+      try{ const o = JSON.parse(b64d(v.code.replace(/^GT1:/, ""))); token = o.t; repo = o.r; } catch (e){ return { error: "設定コードを読み取れません。コピーしたものをそのまま貼ってください。" }; }
+    }
+    if (!token && c) token = c.token;
+    repo = String(repo || "").replace(/^https?:\/\/github\.com\//, "").replace(/\.git$/, "").replace(/\/+$/, "");
+    if (!/^[\w.-]+\/[\w.-]+$/.test(repo)) return { error: "リポジトリ名は「ユーザー名/リポジトリ名」(例: app-y-nakano/goal-tracker-data)の形で入れてください。" };
+    if (!token) return { error: "トークンを入れてください(または設定コードを貼ってください)。" };
+    return { token: token, repo: repo };
+  };
+  const copyBtn = c ? h("button", { class: "btn sm", type: "button", onclick: () => {
+    const code = "GT1:" + b64e(JSON.stringify({ t: c.token, r: c.repo }));
+    (navigator.clipboard ? navigator.clipboard.writeText(code) : Promise.reject()).then(() => toast("設定コードをコピーしました。スマホに貼ったら、メモなどに残したコードは消してください。"), () => toast("コピーできませんでした。"));
+  } }, "設定コードをコピー") : null;
+  const stopBtn = c ? h("button", { class: "btn sm danger", type: "button", onclick: () => confirmBox("この端末の同期をやめて、保存してあるトークンを消します。データは端末に残ります。", "やめる", () => { clearTimeout(sync.timer); sync.cfg = null; saveSyncCfg(); setSyncState("off", ""); updBadge(); toast("同期をやめました。"); }) }, "同期をやめる") : null;
+  openForm({
+    title: "同期の設定",
+    submit: "保存して同期",
+    fields: [
+      { key: "repo", label: "同期先のリポジトリ", value: c ? c.repo : "app-y-nakano/goal-tracker-data", hint: "ユーザー名/リポジトリ名" },
+      { key: "token", label: "トークン", type: "password", value: "", placeholder: c ? "保存ずみ(変えるときだけ入力)" : "github_pat_…" },
+      { key: "code", label: "設定コード(スマホ用・あれば)", value: "", hint: "貼ると、上の2つより優先" },
+      { key: "mode", label: "初回の同期のしかた", type: "select", value: "auto", options: [
+        { value: "auto", label: "おまかせ(おすすめ)" },
+        { value: "push", label: "この端末のデータで同期先を上書き" },
+        { value: "pull", label: "同期先のデータでこの端末を置き換え" },
+        { value: "merge", label: "両方を合わせる" }] }
+    ],
+    validate: (v) => resolve(v).error || null,
+    footer: h("div", { class: "form", style: "margin-top:14px" },
+      h("p", { class: "muted", style: "margin:0" }, c ? "状態: " + (sync.msg || "待機中") : "トークンはこの端末の中だけに保存します。パスワード管理の内容は同期しません。"),
+      h("div", { class: "actions" }, h("span", {}, copyBtn), h("div", { class: "r" }, stopBtn))),
+    onSubmit: (v) => {
+      const r = resolve(v);
+      const changed = !c || c.token !== r.token || c.repo !== r.repo;
+      sync.cfg = { token: r.token, repo: r.repo };
+      if (changed) sync.cfg.firstMode = v.mode; else if (c && c.firstMode) sync.cfg.firstMode = c.firstMode;
+      saveSyncCfg();
+      if (changed && !c){ setInterval(syncNow, 60000); document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") syncNow(); }); window.addEventListener("online", syncNow); }
+      updBadge();
+      syncNow();
+    }
+  });
+}
+
 /* ---------- 複数タブ・ホーム画面 ---------- */
 function initSync(){
   window.addEventListener("storage", (e) => {
@@ -1884,6 +2074,8 @@ function initSync(){
     try{
       const d = JSON.parse(e.newValue);
       store.items = new Map((d.items || []).filter((x) => x && x.type && x.id).map((x) => { normalize(x); return [x.id, x]; }));
+      store.deleted = new Map((d.deleted || []).filter((x) => x && x.id).map((x) => [x.id, Number(x.at) || 0]));
+      resnap();
       if (route() !== "passwords") render();
     } catch (err){}
   });
@@ -1937,9 +2129,11 @@ function boot(){
     if (raw){
       const d = JSON.parse(raw);
       store.items = new Map((d.items || []).filter((x) => x && x.type && x.id).map((x) => { normalize(x); return [x.id, x]; }));
+      store.deleted = new Map((d.deleted || []).filter((x) => x && x.id).map((x) => [x.id, Number(x.at) || 0]));
     }
     migrate();
     if (!store.items.size && !localStorage.getItem("goal-tracker-seeded")){ seedData(); persist(); try{ localStorage.setItem("goal-tracker-seeded", "1"); } catch (e){} }
+    resnap();
     const u = localStorage.getItem(UIKEY);
     if (u) Object.assign(ui, JSON.parse(u));
   } catch (e){
@@ -1951,6 +2145,7 @@ function boot(){
   document.body.append(fab);
   initKeys();
   initSync();
+  initGh();
   setTimeout(() => { checkReminders(); setInterval(checkReminders, 30000); }, 1200);
   $("#btnExport").addEventListener("click", exportData);
   const fin = $("#fileIn");
